@@ -24,6 +24,9 @@ export interface WorkItemResponse {
   status: 'Tạo mới' | 'Đang sản xuất' | 'Hoàn thành';
   estimatedDeliveryDate?: string;
   quantityMade?: number;
+  overtimeQuantityMade?: number;
+  maxOvertimeQuantity: number;
+  remainingOvertimeQuantity?: number;
   weight?: number;
   createdAt: Date;
   updatedAt: Date;
@@ -41,6 +44,7 @@ export interface CreateWorkItemDto {
   weldsPerItem: number;
   estimatedDeliveryDate?: string;
   weight?: number;
+  maxOvertimeQuantity?: number;
 }
 
 export interface UpdateWorkItemDto {
@@ -55,6 +59,7 @@ export interface UpdateWorkItemDto {
   status?: string;
   estimatedDeliveryDate?: string;
   weight?: number;
+  maxOvertimeQuantity?: number;
 }
 
 // Work Record Types

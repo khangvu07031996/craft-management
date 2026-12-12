@@ -283,6 +283,18 @@ class WorkRecordModel {
           `Tổng số lượng sản phẩm đã làm (${existingTotal} SP) cộng với số lượng mới (${newQuantity} SP) = ${newTotal} SP vượt quá số lượng cần làm (${workItem.totalQuantity} SP). Số lượng còn lại: ${workItem.totalQuantity - existingTotal} SP`
         );
       }
+
+      const overtimeToAdd = isOvertime ? (overtimeQuantity || 0) : 0;
+      if (overtimeToAdd > 0) {
+        const existingOvertime = await this.getTotalOvertimeQuantityByWorkItem(workItemId);
+        const maxOvertime = workItem.maxOvertimeQuantity ?? Math.floor((workItem.totalQuantity || 0) / 4);
+        const remainingOvertime = maxOvertime - existingOvertime;
+        if (overtimeToAdd > remainingOvertime) {
+          throw new Error(
+            `Số lượng tăng ca (${overtimeToAdd} SP) vượt quá số lượng được tăng ca còn lại (${Math.max(0, remainingOvertime)} SP). Đã tăng ca: ${existingOvertime} SP / Cho phép: ${maxOvertime} SP`
+          );
+        }
+      }
       
       // For welders: quantity is number of products
       // totalAmount = quantity (số sản phẩm) × weldsPerItem (số mối hàn/SP) × pricePerWeld (giá/mối hàn)
@@ -456,6 +468,18 @@ class WorkRecordModel {
         throw new Error(
           `Tổng số lượng sản phẩm đã làm (${existingTotal} SP) cộng với số lượng mới (${newQuantity} SP) = ${newTotal} SP vượt quá số lượng cần làm (${workItem.totalQuantity} SP). Số lượng còn lại: ${workItem.totalQuantity - existingTotal} SP`
         );
+      }
+
+      const overtimeToAdd = isOvertime ? (overtimeQuantity || 0) : 0;
+      if (overtimeToAdd > 0) {
+        const existingOvertime = await this.getTotalOvertimeQuantityByWorkItem(workItemId, id);
+        const maxOvertime = workItem.maxOvertimeQuantity ?? Math.floor((workItem.totalQuantity || 0) / 4);
+        const remainingOvertime = maxOvertime - existingOvertime;
+        if (overtimeToAdd > remainingOvertime) {
+          throw new Error(
+            `Số lượng tăng ca (${overtimeToAdd} SP) vượt quá số lượng được tăng ca còn lại (${Math.max(0, remainingOvertime)} SP). Đã tăng ca: ${existingOvertime} SP / Cho phép: ${maxOvertime} SP`
+          );
+        }
       }
       
       // For welders: quantity is number of products
@@ -734,6 +758,23 @@ class WorkRecordModel {
   async getTotalQuantityMadeByWorkItem(workItemId: string, excludeRecordId?: string): Promise<number> {
     let query = `
       SELECT COALESCE(SUM(quantity + COALESCE(overtime_quantity, 0)), 0) as total
+      FROM work_records
+      WHERE work_item_id = $1
+    `;
+    const values: any[] = [workItemId];
+
+    if (excludeRecordId) {
+      query += ` AND id != $2`;
+      values.push(excludeRecordId);
+    }
+
+    const result = await pool.query(query, values);
+    return parseFloat(result.rows[0].total) || 0;
+  }
+
+  async getTotalOvertimeQuantityByWorkItem(workItemId: string, excludeRecordId?: string): Promise<number> {
+    let query = `
+      SELECT COALESCE(SUM(COALESCE(overtime_quantity, 0)), 0) as total
       FROM work_records
       WHERE work_item_id = $1
     `;

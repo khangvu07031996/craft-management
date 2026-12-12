@@ -2,6 +2,30 @@ import pool from '../config/database';
 import { WorkItemResponse, CreateWorkItemDto, UpdateWorkItemDto } from '../types/work.types';
 
 class WorkItemModel {
+  private defaultMaxOvertimeQuantity(totalQuantity?: number): number {
+    return Math.floor((Number(totalQuantity) || 0) / 4);
+  }
+
+  private async attachQuantityStats(item: WorkItemResponse, excludeRecordId?: string): Promise<WorkItemResponse> {
+    try {
+      const workRecordModel = (await import('./workRecord.model')).default;
+      const [quantityMade, overtimeQuantityMade] = await Promise.all([
+        workRecordModel.getTotalQuantityMadeByWorkItem(item.id, excludeRecordId),
+        workRecordModel.getTotalOvertimeQuantityByWorkItem(item.id, excludeRecordId),
+      ]);
+      const remainingOvertimeQuantity = Math.max(0, (item.maxOvertimeQuantity || 0) - overtimeQuantityMade);
+      return { ...item, quantityMade, overtimeQuantityMade, remainingOvertimeQuantity };
+    } catch (error) {
+      console.error(`Error fetching quantity stats for work item ${item.id}:`, error);
+      return {
+        ...item,
+        quantityMade: 0,
+        overtimeQuantityMade: 0,
+        remainingOvertimeQuantity: item.maxOvertimeQuantity || 0,
+      };
+    }
+  }
+
   private mapToWorkItemResponse(row: any): WorkItemResponse {
     // Format date to avoid timezone issues
     const formatDate = (date: Date | string | null): string | undefined => {
@@ -37,6 +61,10 @@ class WorkItemModel {
       status: (row.status || 'Tạo mới') as 'Tạo mới' | 'Đang sản xuất' | 'Hoàn thành',
       estimatedDeliveryDate: row.estimated_delivery_date_str || formatDate(row.estimated_delivery_date),
       weight: row.weight_kg !== null && row.weight_kg !== undefined ? parseFloat(row.weight_kg) : undefined,
+      maxOvertimeQuantity:
+        row.max_overtime_quantity !== null && row.max_overtime_quantity !== undefined
+          ? parseInt(row.max_overtime_quantity, 10)
+          : this.defaultMaxOvertimeQuantity(parseInt(row.total_quantity || 0, 10)),
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     };
@@ -173,19 +201,8 @@ class WorkItemModel {
     const result = await pool.query(query, values);
     const workItems = result.rows.map((row) => this.mapToWorkItemResponse(row));
     
-    // Calculate quantityMade for each work item
     const workItemsWithQuantity = await Promise.all(
-      workItems.map(async (item) => {
-        try {
-          // Lazy import to avoid circular dependency
-          const workRecordModel = (await import('./workRecord.model')).default;
-          const quantityMade = await workRecordModel.getTotalQuantityMadeByWorkItem(item.id);
-          return { ...item, quantityMade };
-        } catch (error) {
-          console.error(`Error fetching quantity made for work item ${item.id}:`, error);
-          return { ...item, quantityMade: 0 };
-        }
-      })
+      workItems.map((item) => this.attachQuantityStats(item))
     );
     
     return workItemsWithQuantity;
@@ -199,21 +216,15 @@ class WorkItemModel {
     }
 
     const workItem = this.mapToWorkItemResponse(result.rows[0]);
-    
-    // Calculate quantityMade
-    try {
-      // Lazy import to avoid circular dependency
-      const workRecordModel = (await import('./workRecord.model')).default;
-      const quantityMade = await workRecordModel.getTotalQuantityMadeByWorkItem(id);
-      return { ...workItem, quantityMade };
-    } catch (error) {
-      console.error(`Error fetching quantity made for work item ${id}:`, error);
-      return { ...workItem, quantityMade: 0 };
-    }
+    return this.attachQuantityStats(workItem);
   }
 
   async createWorkItem(workItemData: CreateWorkItemDto): Promise<WorkItemResponse[]> {
-    const { description, shape, sizes, existingSequence, difficultyLevel, pricePerWeld, totalQuantity, weldsPerItem, estimatedDeliveryDate, weight } = workItemData;
+    const { description, shape, sizes, existingSequence, difficultyLevel, pricePerWeld, totalQuantity, weldsPerItem, estimatedDeliveryDate, weight, maxOvertimeQuantity } = workItemData;
+    const resolvedMaxOvertimeQuantity =
+      maxOvertimeQuantity !== undefined
+        ? maxOvertimeQuantity
+        : this.defaultMaxOvertimeQuantity(totalQuantity);
 
     const now = new Date();
     const year = now.getFullYear();
@@ -240,7 +251,7 @@ class WorkItemModel {
         try {
           return await this.insertWorkItemsForSizes(
             year, month, sequence, sizesToCreate,
-            description, shape, difficultyLevel, pricePerWeld, totalQuantity, weldsPerItem, estimatedDeliveryDate, weight
+            description, shape, difficultyLevel, pricePerWeld, totalQuantity, weldsPerItem, estimatedDeliveryDate, weight, resolvedMaxOvertimeQuantity
           );
         } catch (err: any) {
           if (err.code === '23505' && attempt < maxRetries - 1) {
@@ -256,7 +267,7 @@ class WorkItemModel {
     
     return await this.insertWorkItemsForSizes(
       year, month, sequence, sizesToCreate,
-      description, shape, difficultyLevel, pricePerWeld, totalQuantity, weldsPerItem, estimatedDeliveryDate, weight
+      description, shape, difficultyLevel, pricePerWeld, totalQuantity, weldsPerItem, estimatedDeliveryDate, weight, resolvedMaxOvertimeQuantity
     );
   }
 
@@ -272,7 +283,8 @@ class WorkItemModel {
     totalQuantity?: number,
     weldsPerItem?: number,
     estimatedDeliveryDate?: string,
-    weight?: number
+    weight?: number,
+    maxOvertimeQuantity?: number
   ): Promise<WorkItemResponse[]> {
     const createdItems: WorkItemResponse[] = [];
     for (const size of sizes) {
@@ -280,8 +292,8 @@ class WorkItemModel {
       const name = this.generateName(productCode, description, shape);
       
       const result = await pool.query(
-        `INSERT INTO work_items (name, product_code, size, shape, description, difficulty_level, price_per_weld, total_quantity, welds_per_item, status, estimated_delivery_date, weight_kg)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'Tạo mới', $10, $11)
+        `INSERT INTO work_items (name, product_code, size, shape, description, difficulty_level, price_per_weld, total_quantity, welds_per_item, status, estimated_delivery_date, weight_kg, max_overtime_quantity)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'Tạo mới', $10, $11, $12)
          RETURNING *, TO_CHAR(estimated_delivery_date, 'YYYY-MM-DD') as estimated_delivery_date_str`,
         [
           name, 
@@ -294,13 +306,18 @@ class WorkItemModel {
           totalQuantity, 
           weldsPerItem, 
           estimatedDeliveryDate || null, 
-          weight !== undefined ? weight : null
+          weight !== undefined ? weight : null,
+          maxOvertimeQuantity !== undefined ? maxOvertimeQuantity : this.defaultMaxOvertimeQuantity(totalQuantity)
         ]
       );
 
       const workItem = this.mapToWorkItemResponse(result.rows[0]);
-      // New work item has 0 quantity made
-      createdItems.push({ ...workItem, quantityMade: 0 });
+      createdItems.push({
+        ...workItem,
+        quantityMade: 0,
+        overtimeQuantityMade: 0,
+        remainingOvertimeQuantity: workItem.maxOvertimeQuantity,
+      });
       
       // DO NOT increment sequence - all sizes share same STT
     }
@@ -375,6 +392,19 @@ class WorkItemModel {
       paramCount++;
     }
 
+    if (workItemData.maxOvertimeQuantity !== undefined) {
+      const workRecordModel = (await import('./workRecord.model')).default;
+      const overtimeQuantityMade = await workRecordModel.getTotalOvertimeQuantityByWorkItem(id);
+      if (workItemData.maxOvertimeQuantity < overtimeQuantityMade) {
+        throw new Error(
+          `Số lượng được tăng ca (${workItemData.maxOvertimeQuantity} SP) không được nhỏ hơn số lượng tăng ca đã làm (${overtimeQuantityMade} SP)`
+        );
+      }
+      updates.push(`max_overtime_quantity = $${paramCount}`);
+      values.push(workItemData.maxOvertimeQuantity);
+      paramCount++;
+    }
+
     if (updates.length === 0) {
       return this.getWorkItemById(id);
     }
@@ -421,29 +451,22 @@ class WorkItemModel {
       }
     }
 
-    // Calculate quantityMade
     try {
-      // Lazy import to avoid circular dependency
-      const workRecordModel = (await import('./workRecord.model')).default;
-      const quantityMade = await workRecordModel.getTotalQuantityMadeByWorkItem(id);
-      
-      // If totalQuantity was updated, recalculate status using the new totalQuantity
       if (workItemData.totalQuantity !== undefined) {
         await this.updateWorkItemStatus(id, workItemData.totalQuantity).catch((error) => {
           console.error('Error updating work item status after totalQuantity change:', error);
         });
         
-        // Re-fetch work item to get updated status after updateWorkItemStatus
         const updatedWorkItem = await this.getWorkItemById(id);
         if (updatedWorkItem) {
-          return { ...updatedWorkItem, quantityMade };
+          return updatedWorkItem;
         }
       }
       
-      return { ...workItem, quantityMade };
+      return this.attachQuantityStats(workItem);
     } catch (error) {
       console.error(`Error fetching quantity made for work item ${id}:`, error);
-      return { ...workItem, quantityMade: 0 };
+      return { ...workItem, quantityMade: 0, overtimeQuantityMade: 0, remainingOvertimeQuantity: workItem.maxOvertimeQuantity || 0 };
     }
   }
 

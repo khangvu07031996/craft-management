@@ -174,6 +174,7 @@ export const createWorkRecord = async (req: Request, res: Response) => {
     // Check if it's a validation error (quantity exceeded or hours exceeded)
     const isValidationError = error.message && (
       error.message.includes('vượt quá số lượng cần làm') ||
+      error.message.includes('vượt quá số lượng được tăng ca') ||
       error.message.includes('vượt quá 24 giờ') ||
       error.message.includes('Work item not found') ||
       error.message.includes('Work item is required')
@@ -290,6 +291,7 @@ export const updateWorkRecord = async (req: Request, res: Response) => {
     // Check if it's a validation error (quantity exceeded or hours exceeded)
     const isValidationError = error.message && (
       error.message.includes('vượt quá số lượng cần làm') ||
+      error.message.includes('vượt quá số lượng được tăng ca') ||
       error.message.includes('vượt quá 24 giờ') ||
       error.message.includes('Work item not found') ||
       error.message.includes('Work item is required')
@@ -437,16 +439,23 @@ export const getTotalQuantityMadeByWorkItem = async (req: Request, res: Response
   try {
     const { id } = req.params;
     const { excludeRecordId } = req.query;
-    const totalQuantity = await workRecordModel.getTotalQuantityMadeByWorkItem(
-      id,
-      excludeRecordId as string | undefined
-    );
+    const [totalQuantity, totalOvertimeQuantity] = await Promise.all([
+      workRecordModel.getTotalQuantityMadeByWorkItem(
+        id,
+        excludeRecordId as string | undefined
+      ),
+      workRecordModel.getTotalOvertimeQuantityByWorkItem(
+        id,
+        excludeRecordId as string | undefined
+      ),
+    ]);
 
     return res.json({
       success: true,
       data: {
         workItemId: id,
         totalQuantityMade: totalQuantity,
+        totalOvertimeQuantityMade: totalOvertimeQuantity,
       },
     });
   } catch (error: any) {

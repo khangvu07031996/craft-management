@@ -139,6 +139,13 @@ export const createWorkItem = async (req: Request, res: Response) => {
       });
     }
 
+    if (workItemData.maxOvertimeQuantity !== undefined && workItemData.maxOvertimeQuantity < 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'Số lượng được tăng ca phải lớn hơn hoặc bằng 0',
+      });
+    }
+
     // Optional: Normalize empty strings
     if (workItemData.description !== undefined && workItemData.description.trim() === '') {
       workItemData.description = undefined;
@@ -197,6 +204,13 @@ export const updateWorkItem = async (req: Request, res: Response) => {
       });
     }
 
+    if (workItemData.maxOvertimeQuantity !== undefined && workItemData.maxOvertimeQuantity < 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'Số lượng được tăng ca phải lớn hơn hoặc bằng 0',
+      });
+    }
+
     const workItem = await workItemModel.updateWorkItem(id, workItemData);
 
     if (!workItem) {
@@ -213,9 +227,10 @@ export const updateWorkItem = async (req: Request, res: Response) => {
     });
   } catch (error: any) {
     console.error('Error updating work item:', error);
-    return res.status(500).json({
+    const statusCode = error.message?.includes('không được nhỏ hơn số lượng tăng ca đã làm') ? 400 : 500;
+    return res.status(statusCode).json({
       success: false,
-      message: 'Failed to update work item',
+      message: statusCode === 400 ? error.message : 'Failed to update work item',
       error: error.message,
     });
   }

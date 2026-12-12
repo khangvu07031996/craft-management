@@ -192,6 +192,20 @@ export async function setupDatabase(): Promise<void> {
         console.warn('⚠️ Advance payment migration warning:', error.message);
       }
     }
+
+    // Add max overtime quantity cap to work_items
+    try {
+      const maxOvertimeQuantityMigration = fs.readFileSync(
+        path.join(__dirname, 'add_max_overtime_quantity_to_work_items.sql'),
+        'utf-8'
+      );
+      await pool.query(maxOvertimeQuantityMigration);
+      console.log('✅ Max overtime quantity column migration for work_items completed');
+    } catch (error: any) {
+      if (!error.message.includes('already exists') && !error.message.includes('duplicate') && !error.message.includes('column')) {
+        console.warn('⚠️ Max overtime quantity migration warning:', error.message);
+      }
+    }
     
     console.log('✅ Database setup completed successfully');
   } catch (error) {
