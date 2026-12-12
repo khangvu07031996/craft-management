@@ -9,8 +9,10 @@ import {
   getMyAvatar,
   listEmployeeAvatars,
   listMediaByWorkItem,
+  listMediaByMaterialIntake,
   listMediaCovers,
   uploadEmployeeAvatar,
+  uploadMaterialInvoice,
   uploadMedia,
   uploadMyAvatar,
 } from '../controllers/media.controller';
@@ -29,6 +31,8 @@ router.delete('/me', deleteMyAvatar);
 router.get('/covers', requireEmployee, listMediaCovers);
 router.get('/avatars', requireAdmin, listEmployeeAvatars);
 router.get('/employee/:employeeId', requireAdmin, getEmployeeAvatar);
+router.get('/material/:materialIntakeId', requireAdmin, listMediaByMaterialIntake);
+router.post('/material', requireAdmin, upload.array('files', 5), uploadMaterialInvoice);
 router.get('/', requireEmployee, listMediaByWorkItem);
 router.post('/', requireAdmin, upload.array('files', 10), uploadMedia);
 router.post('/employee', requireAdmin, upload.single('file'), uploadEmployeeAvatar);

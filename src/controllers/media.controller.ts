@@ -3,6 +3,7 @@ import path from 'path';
 import { randomUUID } from 'crypto';
 import mediaModel from '../models/media.model';
 import workItemModel from '../models/workItem.model';
+import materialIntakeModel from '../models/materialIntake.model';
 import employeeModel from '../models/employee.model';
 import userModel from '../models/user.model';
 import { isSiloReady, putMediaObject, removeMediaObject } from '../services/silo.service';
@@ -417,6 +418,109 @@ export const deleteMyAvatar = async (req: Request, res: Response) => {
       message: 'Không xóa được ảnh đại diện',
       error: error.message,
     });
+  }
+};
+
+export const listMediaByMaterialIntake = async (req: Request, res: Response) => {
+  try {
+    const intake = await materialIntakeModel.getById(req.params.materialIntakeId);
+    if (!intake) {
+      return res.status(404).json({ success: false, message: 'Không tìm thấy phiếu nhập' });
+    }
+    const items = await mediaModel.listByMaterialIntake(intake.id);
+    return res.json({ success: true, data: items });
+  } catch (error: any) {
+    return res.status(500).json({
+      success: false,
+      message: 'Không lấy được ảnh hóa đơn',
+      error: error.message,
+    });
+  }
+};
+
+export const uploadMaterialInvoice = async (req: Request, res: Response) => {
+  try {
+    if (!isSiloReady()) {
+      return unavailable(res);
+    }
+
+    const materialIntakeId = typeof req.body?.materialIntakeId === 'string' ? req.body.materialIntakeId : '';
+    if (!materialIntakeId) {
+      return res.status(400).json({ success: false, message: 'Thiếu phiếu nhập' });
+    }
+
+    const intake = await materialIntakeModel.getById(materialIntakeId);
+    if (!intake) {
+      return res.status(404).json({ success: false, message: 'Không tìm thấy phiếu nhập' });
+    }
+
+    const files = (req.files as Express.Multer.File[] | undefined) || [];
+    if (files.length === 0) {
+      return res.status(400).json({ success: false, message: 'Chưa chọn ảnh hóa đơn' });
+    }
+
+    const existing = await mediaModel.listByMaterialIntake(materialIntakeId);
+    if (existing.length + files.length > 5) {
+      return res.status(400).json({ success: false, message: 'Mỗi phiếu nhập lưu tối đa 5 ảnh hóa đơn' });
+    }
+
+    const created = [];
+    for (const file of files) {
+      const mimeType = normalizedMime(file);
+      if (!ALLOWED_MIME.has(mimeType) && mimeType !== 'image/jpeg') {
+        return res.status(400).json({
+          success: false,
+          message: 'Chỉ nhận ảnh JPG, PNG, WEBP hoặc GIF',
+        });
+      }
+      if (file.size > MAX_FILE_SIZE) {
+        return res.status(400).json({
+          success: false,
+          message: 'Mỗi file tối đa 8MB',
+        });
+      }
+
+      const storedMime = mimeType === 'image/jpg' ? 'image/jpeg' : mimeType;
+      const objectKey = `materials/${materialIntakeId}/${randomUUID()}${extensionFor(storedMime, file.originalname)}`;
+      const publicUrl = await putMediaObject(objectKey, file.buffer, storedMime);
+      const asset = await mediaModel.create({
+        materialIntakeId,
+        objectKey,
+        originalName: file.originalname || `hoa-don${extensionFor(storedMime, '')}`,
+        mimeType: storedMime,
+        sizeBytes: file.size,
+        publicUrl,
+        createdBy: req.user?.userId,
+      });
+      created.push(asset);
+    }
+
+    return res.status(201).json({
+      success: true,
+      data: created,
+      message: `Đã lưu ${created.length} ảnh hóa đơn`,
+    });
+  } catch (error: any) {
+    console.error('Error uploading material invoice:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'Không lưu được ảnh hóa đơn',
+      error: error.message,
+    });
+  }
+};
+
+export const deleteMediaForMaterialIntake = async (materialIntakeId: string): Promise<void> => {
+  const assets = await mediaModel.listByMaterialIntake(materialIntakeId);
+  for (const asset of assets) {
+    try {
+      if (isSiloReady()) {
+        await removeMediaObject(asset.objectKey);
+      }
+    } catch (error) {
+      console.warn('Could not remove material invoice', asset.objectKey, error);
+    }
+    await mediaModel.deleteById(asset.id);
   }
 };
 

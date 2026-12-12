@@ -5,6 +5,7 @@ export interface MediaAsset {
   workItemId?: string;
   employeeId?: string;
   userId?: string;
+  materialIntakeId?: string;
   objectKey: string;
   originalName: string;
   mimeType: string;
@@ -19,6 +20,7 @@ const mapRow = (row: any): MediaAsset => ({
   workItemId: row.work_item_id || undefined,
   employeeId: row.employee_id || undefined,
   userId: row.user_id || undefined,
+  materialIntakeId: row.material_intake_id || undefined,
   objectKey: row.object_key,
   originalName: row.original_name,
   mimeType: row.mime_type,
@@ -31,13 +33,14 @@ const mapRow = (row: any): MediaAsset => ({
 class MediaModel {
   async create(asset: Omit<MediaAsset, 'id' | 'createdAt'>): Promise<MediaAsset> {
     const result = await pool.query(
-      `INSERT INTO media_assets (work_item_id, employee_id, user_id, object_key, original_name, mime_type, size_bytes, public_url, created_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+      `INSERT INTO media_assets (work_item_id, employee_id, user_id, material_intake_id, object_key, original_name, mime_type, size_bytes, public_url, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
        RETURNING *`,
       [
         asset.workItemId || null,
         asset.employeeId || null,
         asset.userId || null,
+        asset.materialIntakeId || null,
         asset.objectKey,
         asset.originalName,
         asset.mimeType,
@@ -137,6 +140,13 @@ class MediaModel {
     return this.listByWorkItem(workItemId);
   }
 
+  async listByMaterialIntake(materialIntakeId: string): Promise<MediaAsset[]> {
+    const result = await pool.query(
+      `SELECT * FROM media_assets WHERE material_intake_id = $1 ORDER BY created_at DESC`,
+      [materialIntakeId]
+    );
+    return result.rows.map(mapRow);
+  }
 }
 
 export default new MediaModel();

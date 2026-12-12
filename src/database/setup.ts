@@ -261,6 +261,45 @@ export async function setupDatabase(): Promise<void> {
       }
     }
 
+    try {
+      const materialIntakeMigration = fs.readFileSync(
+        path.join(__dirname, 'create_material_intakes_table.sql'),
+        'utf-8'
+      );
+      await pool.query(materialIntakeMigration);
+      console.log('✅ Material intakes table migration completed');
+    } catch (error: any) {
+      if (!error.message.includes('already exists') && !error.message.includes('duplicate')) {
+        console.warn('⚠️ Material intakes migration warning:', error.message);
+      }
+    }
+
+    try {
+      const materialVariantMigration = fs.readFileSync(
+        path.join(__dirname, 'add_variant_to_material_intakes.sql'),
+        'utf-8'
+      );
+      await pool.query(materialVariantMigration);
+      console.log('✅ Material intake variant migration completed');
+    } catch (error: any) {
+      if (!error.message.includes('already exists') && !error.message.includes('duplicate') && !error.message.includes('column')) {
+        console.warn('⚠️ Material variant migration warning:', error.message);
+      }
+    }
+
+    try {
+      const materialMediaMigration = fs.readFileSync(
+        path.join(__dirname, 'add_material_intake_id_to_media_assets.sql'),
+        'utf-8'
+      );
+      await pool.query(materialMediaMigration);
+      console.log('✅ Material invoice column migration for media_assets completed');
+    } catch (error: any) {
+      if (!error.message.includes('already exists') && !error.message.includes('duplicate') && !error.message.includes('column')) {
+        console.warn('⚠️ Material media migration warning:', error.message);
+      }
+    }
+    
     console.log('✅ Database setup completed successfully');
   } catch (error) {
     console.error('❌ Error setting up database:', error);
