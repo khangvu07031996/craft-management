@@ -174,7 +174,7 @@ export const createWorkRecord = async (req: Request, res: Response) => {
     // Check if it's a validation error (quantity exceeded or hours exceeded)
     const isValidationError = error.message && (
       error.message.includes('vượt quá số lượng cần làm') ||
-      error.message.includes('vượt quá số lượng được tăng ca') ||
+      error.message.includes('đang vượt quá tổng số lượng tăng ca còn lại') ||
       error.message.includes('vượt quá 24 giờ') ||
       error.message.includes('Work item not found') ||
       error.message.includes('Work item is required')
@@ -291,7 +291,7 @@ export const updateWorkRecord = async (req: Request, res: Response) => {
     // Check if it's a validation error (quantity exceeded or hours exceeded)
     const isValidationError = error.message && (
       error.message.includes('vượt quá số lượng cần làm') ||
-      error.message.includes('vượt quá số lượng được tăng ca') ||
+      error.message.includes('đang vượt quá tổng số lượng tăng ca còn lại') ||
       error.message.includes('vượt quá 24 giờ') ||
       error.message.includes('Work item not found') ||
       error.message.includes('Work item is required')

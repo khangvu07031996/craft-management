@@ -291,7 +291,7 @@ class WorkRecordModel {
         const remainingOvertime = maxOvertime - existingOvertime;
         if (overtimeToAdd > remainingOvertime) {
           throw new Error(
-            `Số lượng tăng ca (${overtimeToAdd} SP) vượt quá số lượng được tăng ca còn lại (${Math.max(0, remainingOvertime)} SP). Đã tăng ca: ${existingOvertime} SP / Cho phép: ${maxOvertime} SP`
+            `Số lượng tăng ca ${overtimeToAdd} SP của bạn đang vượt quá tổng số lượng tăng ca còn lại`
           );
         }
       }
@@ -477,7 +477,7 @@ class WorkRecordModel {
         const remainingOvertime = maxOvertime - existingOvertime;
         if (overtimeToAdd > remainingOvertime) {
           throw new Error(
-            `Số lượng tăng ca (${overtimeToAdd} SP) vượt quá số lượng được tăng ca còn lại (${Math.max(0, remainingOvertime)} SP). Đã tăng ca: ${existingOvertime} SP / Cho phép: ${maxOvertime} SP`
+            `Số lượng tăng ca ${overtimeToAdd} SP của bạn đang vượt quá tổng số lượng tăng ca còn lại`
           );
         }
       }
