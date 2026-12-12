@@ -7,6 +7,7 @@ import swaggerSpec from './config/swagger';
 import { requestLogger } from './middleware/logger.middleware';
 import { notFoundHandler, errorHandler } from './middleware/error.middleware';
 import { setupDatabase } from './database/setup';
+import { startTelegramPoller } from './bots/telegramPoller';
 
 // Load environment variables
 dotenv.config();
@@ -72,6 +73,7 @@ async function startServer() {
       console.log(`🚀 Server is running at http://localhost:${PORT}`);
       console.log(`📚 Swagger Documentation: http://localhost:${PORT}/api-docs`);
       console.log(`📝 API Health Check: http://localhost:${PORT}/api/health`);
+      startTelegramPoller();
     });
   } catch (error) {
     console.error('❌ Failed to start server:', error);

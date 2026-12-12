@@ -206,6 +206,20 @@ export async function setupDatabase(): Promise<void> {
         console.warn('⚠️ Max overtime quantity migration warning:', error.message);
       }
     }
+
+    // Track whether a product was created by admin or Cua
+    try {
+      const createdSourceMigration = fs.readFileSync(
+        path.join(__dirname, 'add_created_source_to_work_items.sql'),
+        'utf-8'
+      );
+      await pool.query(createdSourceMigration);
+      console.log('✅ Created source column migration for work_items completed');
+    } catch (error: any) {
+      if (!error.message.includes('already exists') && !error.message.includes('duplicate') && !error.message.includes('column')) {
+        console.warn('⚠️ Created source migration warning:', error.message);
+      }
+    }
     
     console.log('✅ Database setup completed successfully');
   } catch (error) {

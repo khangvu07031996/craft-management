@@ -1,5 +1,5 @@
 import pool from '../config/database';
-import { WorkItemResponse, CreateWorkItemDto, UpdateWorkItemDto } from '../types/work.types';
+import { WorkItemResponse, CreateWorkItemDto, UpdateWorkItemDto, WorkItemSizeSpecDto } from '../types/work.types';
 
 class WorkItemModel {
   private defaultMaxOvertimeQuantity(totalQuantity?: number): number {
@@ -107,6 +107,7 @@ class WorkItemModel {
       status: (row.status || 'Tạo mới') as 'Tạo mới' | 'Đang sản xuất' | 'Hoàn thành',
       estimatedDeliveryDate: row.estimated_delivery_date_str || formatDate(row.estimated_delivery_date),
       weight: row.weight_kg !== null && row.weight_kg !== undefined ? parseFloat(row.weight_kg) : undefined,
+      createdSource: row.created_source === 'cua' ? 'cua' : 'admin',
       maxOvertimeQuantity:
         row.max_overtime_quantity !== null && row.max_overtime_quantity !== undefined
           ? parseInt(row.max_overtime_quantity, 10)
@@ -261,18 +262,51 @@ class WorkItemModel {
     return this.attachQuantityStats(workItem);
   }
 
+  async getWorkItemByProductCode(productCode: string): Promise<WorkItemResponse | null> {
+    const result = await pool.query(
+      `SELECT *, TO_CHAR(estimated_delivery_date, 'YYYY-MM-DD') as estimated_delivery_date_str
+       FROM work_items
+       WHERE UPPER(product_code) = UPPER($1)
+       LIMIT 1`,
+      [productCode.trim()]
+    );
+
+    if (result.rows.length === 0) {
+      return null;
+    }
+
+    return this.attachQuantityStats(this.mapToWorkItemResponse(result.rows[0]));
+  }
+
+  private resolveSizeSpecs(workItemData: CreateWorkItemDto, sizes: string[]): WorkItemSizeSpecDto[] {
+    const specBySize = new Map(
+      (workItemData.sizeSpecs || []).map((spec) => [spec.size.toUpperCase(), spec])
+    );
+
+    return sizes.map((size) => {
+      const spec = specBySize.get(size.toUpperCase());
+      const totalQuantity = spec?.totalQuantity ?? workItemData.totalQuantity;
+      return {
+        size,
+        pricePerWeld: spec?.pricePerWeld ?? workItemData.pricePerWeld,
+        weldsPerItem: spec?.weldsPerItem ?? workItemData.weldsPerItem,
+        totalQuantity,
+        maxOvertimeQuantity:
+          spec?.maxOvertimeQuantity ??
+          workItemData.maxOvertimeQuantity ??
+          this.defaultMaxOvertimeQuantity(totalQuantity),
+      };
+    });
+  }
+
   async createWorkItem(workItemData: CreateWorkItemDto): Promise<WorkItemResponse[]> {
-    const { description, shape, sizes, existingSequence, difficultyLevel, pricePerWeld, totalQuantity, weldsPerItem, estimatedDeliveryDate, weight, maxOvertimeQuantity } = workItemData;
-    const resolvedMaxOvertimeQuantity =
-      maxOvertimeQuantity !== undefined
-        ? maxOvertimeQuantity
-        : this.defaultMaxOvertimeQuantity(totalQuantity);
+    const { description, shape, sizes, existingSequence, difficultyLevel, estimatedDeliveryDate, weight } = workItemData;
+    const createdSource = workItemData.createdSource === 'cua' ? 'cua' : 'admin';
 
     const now = new Date();
     const year = now.getFullYear();
     const month = now.getMonth() + 1;
     
-    const createdItems: WorkItemResponse[] = [];
     let sequence: number;
     let sizesToCreate: string[];
 
@@ -292,8 +326,8 @@ class WorkItemModel {
       for (let attempt = 0; attempt < maxRetries; attempt++) {
         try {
           return await this.insertWorkItemsForSizes(
-            year, month, sequence, sizesToCreate,
-            description, shape, difficultyLevel, pricePerWeld, totalQuantity, weldsPerItem, estimatedDeliveryDate, weight, resolvedMaxOvertimeQuantity
+            year, month, sequence, this.resolveSizeSpecs(workItemData, sizesToCreate),
+            description, shape, difficultyLevel, estimatedDeliveryDate, weight, createdSource
           );
         } catch (err: any) {
           if (err.code === '23505' && attempt < maxRetries - 1) {
@@ -308,8 +342,8 @@ class WorkItemModel {
     }
     
     return await this.insertWorkItemsForSizes(
-      year, month, sequence, sizesToCreate,
-      description, shape, difficultyLevel, pricePerWeld, totalQuantity, weldsPerItem, estimatedDeliveryDate, weight, resolvedMaxOvertimeQuantity
+      year, month, sequence, this.resolveSizeSpecs(workItemData, sizesToCreate),
+      description, shape, difficultyLevel, estimatedDeliveryDate, weight, createdSource
     );
   }
 
@@ -317,25 +351,23 @@ class WorkItemModel {
     year: number,
     month: number,
     sequence: number,
-    sizes: string[],
+    sizeSpecs: WorkItemSizeSpecDto[],
     description?: string,
     shape?: string,
     difficultyLevel?: string,
-    pricePerWeld?: number,
-    totalQuantity?: number,
-    weldsPerItem?: number,
     estimatedDeliveryDate?: string,
     weight?: number,
-    maxOvertimeQuantity?: number
+    createdSource: 'admin' | 'cua' = 'admin'
   ): Promise<WorkItemResponse[]> {
     const createdItems: WorkItemResponse[] = [];
-    for (const size of sizes) {
+    for (const spec of sizeSpecs) {
+      const size = spec.size;
       const productCode = this.generateProductCode(year, month, sequence, size);
       const name = this.generateName(productCode, description, shape);
       
       const result = await pool.query(
-        `INSERT INTO work_items (name, product_code, size, shape, description, difficulty_level, price_per_weld, total_quantity, welds_per_item, status, estimated_delivery_date, weight_kg, max_overtime_quantity)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'Tạo mới', $10, $11, $12)
+        `INSERT INTO work_items (name, product_code, size, shape, description, difficulty_level, price_per_weld, total_quantity, welds_per_item, status, estimated_delivery_date, weight_kg, max_overtime_quantity, created_source)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'Tạo mới', $10, $11, $12, $13)
          RETURNING *, TO_CHAR(estimated_delivery_date, 'YYYY-MM-DD') as estimated_delivery_date_str`,
         [
           name, 
@@ -344,12 +376,13 @@ class WorkItemModel {
           shape || null, 
           description || null, 
           difficultyLevel, 
-          pricePerWeld, 
-          totalQuantity, 
-          weldsPerItem, 
+          spec.pricePerWeld, 
+          spec.totalQuantity, 
+          spec.weldsPerItem, 
           estimatedDeliveryDate || null, 
           weight !== undefined ? weight : null,
-          maxOvertimeQuantity !== undefined ? maxOvertimeQuantity : this.defaultMaxOvertimeQuantity(totalQuantity)
+          spec.maxOvertimeQuantity !== undefined ? spec.maxOvertimeQuantity : this.defaultMaxOvertimeQuantity(spec.totalQuantity),
+          createdSource
         ]
       );
 

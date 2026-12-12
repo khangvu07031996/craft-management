@@ -3,6 +3,7 @@ import authRoutes from './auth.routes';
 import userRoutes from './user.routes';
 import employeeRoutes from './employee.routes';
 import workRoutes from './work.routes';
+import botRoutes from './bot.routes';
 
 const router = Router();
 
@@ -11,6 +12,7 @@ router.use('/auth', authRoutes);
 router.use('/users', userRoutes);
 router.use('/employees', employeeRoutes);
 router.use('/work', workRoutes);
+router.use('/bots', botRoutes);
 
 // Health check endpoint
 router.get('/health', (_req, res) => {

@@ -103,8 +103,71 @@ export const createWorkItem = async (req: Request, res: Response) => {
     // Normalize sizes to uppercase
     workItemData.sizes = workItemData.sizes.map(s => s.toUpperCase());
 
+    if (workItemData.sizeSpecs !== undefined && !Array.isArray(workItemData.sizeSpecs)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Thông tin theo từng cỡ không hợp lệ',
+      });
+    }
+
+    if (Array.isArray(workItemData.sizeSpecs)) {
+      for (const spec of workItemData.sizeSpecs) {
+        const size = String(spec?.size || '').toUpperCase();
+        if (!workItemData.sizes.includes(size)) {
+          return res.status(400).json({
+            success: false,
+            message: `Cỡ ${size || '?'} không nằm trong danh sách cỡ đã chọn`,
+          });
+        }
+        if (spec.pricePerWeld === undefined || spec.pricePerWeld < 0) {
+          return res.status(400).json({
+            success: false,
+            message: `Giá mối của cỡ ${size} phải lớn hơn hoặc bằng 0`,
+          });
+        }
+        if (spec.weldsPerItem === undefined || spec.weldsPerItem < 0) {
+          return res.status(400).json({
+            success: false,
+            message: `Số mối của cỡ ${size} phải lớn hơn hoặc bằng 0`,
+          });
+        }
+        if (spec.totalQuantity !== undefined && spec.totalQuantity < 0) {
+          return res.status(400).json({
+            success: false,
+            message: `Số lượng của cỡ ${size} phải lớn hơn hoặc bằng 0`,
+          });
+        }
+        if (spec.maxOvertimeQuantity !== undefined && spec.maxOvertimeQuantity < 0) {
+          return res.status(400).json({
+            success: false,
+            message: `Số lượng tăng ca của cỡ ${size} phải lớn hơn hoặc bằng 0`,
+          });
+        }
+        spec.size = size;
+      }
+    }
+
+    const sizeSpecBySize = new Map((workItemData.sizeSpecs || []).map((spec) => [spec.size.toUpperCase(), spec]));
+    const hasCompleteSizeSpecs = workItemData.sizes.every((size) => {
+      const spec = sizeSpecBySize.get(size);
+      return spec && spec.pricePerWeld !== undefined && spec.weldsPerItem !== undefined;
+    });
+
+    if (hasCompleteSizeSpecs) {
+      const firstSpec = sizeSpecBySize.get(workItemData.sizes[0]);
+      if (workItemData.pricePerWeld === undefined && firstSpec) {
+        workItemData.pricePerWeld = firstSpec.pricePerWeld;
+      }
+      if (workItemData.weldsPerItem === undefined && firstSpec) {
+        workItemData.weldsPerItem = firstSpec.weldsPerItem;
+      }
+      if (workItemData.totalQuantity === undefined && firstSpec?.totalQuantity !== undefined) {
+        workItemData.totalQuantity = firstSpec.totalQuantity;
+      }
+    }
+
     // Validate other required fields
-    if (!workItemData.difficultyLevel || workItemData.pricePerWeld === undefined) {
+    if (!workItemData.difficultyLevel || (!hasCompleteSizeSpecs && workItemData.pricePerWeld === undefined)) {
       return res.status(400).json({
         success: false,
         message: 'Difficulty level and price per weld are required',
@@ -118,14 +181,28 @@ export const createWorkItem = async (req: Request, res: Response) => {
       });
     }
 
-    if (workItemData.totalQuantity === undefined || workItemData.totalQuantity < 0) {
+    const hasQuantity =
+      (workItemData.totalQuantity !== undefined && workItemData.totalQuantity >= 0) ||
+      workItemData.sizes.every((size) => {
+        const qty = sizeSpecBySize.get(size)?.totalQuantity;
+        return qty !== undefined && qty >= 0;
+      });
+
+    if (!hasQuantity) {
       return res.status(400).json({
         success: false,
         message: 'Total quantity must be non-negative',
       });
     }
 
-    if (workItemData.weldsPerItem === undefined || workItemData.weldsPerItem < 0) {
+    if (!hasCompleteSizeSpecs && (workItemData.weldsPerItem === undefined || workItemData.weldsPerItem < 0)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Welds per item must be non-negative',
+      });
+    }
+
+    if (workItemData.weldsPerItem !== undefined && workItemData.weldsPerItem < 0) {
       return res.status(400).json({
         success: false,
         message: 'Welds per item must be non-negative',
@@ -154,6 +231,7 @@ export const createWorkItem = async (req: Request, res: Response) => {
       workItemData.shape = undefined;
     }
 
+    workItemData.createdSource = 'admin';
     const workItems = await workItemModel.createWorkItem(workItemData);
 
     return res.status(201).json({
