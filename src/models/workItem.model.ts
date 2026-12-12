@@ -6,6 +6,19 @@ class WorkItemModel {
     return Math.floor((Number(totalQuantity) || 0) / 4);
   }
 
+  private withQuantityStats(
+    item: WorkItemResponse,
+    quantityMade: number,
+    overtimeQuantityMade: number
+  ): WorkItemResponse {
+    return {
+      ...item,
+      quantityMade,
+      overtimeQuantityMade,
+      remainingOvertimeQuantity: Math.max(0, (item.maxOvertimeQuantity || 0) - overtimeQuantityMade),
+    };
+  }
+
   private async attachQuantityStats(item: WorkItemResponse, excludeRecordId?: string): Promise<WorkItemResponse> {
     try {
       const workRecordModel = (await import('./workRecord.model')).default;
@@ -13,16 +26,49 @@ class WorkItemModel {
         workRecordModel.getTotalQuantityMadeByWorkItem(item.id, excludeRecordId),
         workRecordModel.getTotalOvertimeQuantityByWorkItem(item.id, excludeRecordId),
       ]);
-      const remainingOvertimeQuantity = Math.max(0, (item.maxOvertimeQuantity || 0) - overtimeQuantityMade);
-      return { ...item, quantityMade, overtimeQuantityMade, remainingOvertimeQuantity };
+      return this.withQuantityStats(item, quantityMade, overtimeQuantityMade);
     } catch (error) {
       console.error(`Error fetching quantity stats for work item ${item.id}:`, error);
-      return {
-        ...item,
-        quantityMade: 0,
-        overtimeQuantityMade: 0,
-        remainingOvertimeQuantity: item.maxOvertimeQuantity || 0,
-      };
+      return this.withQuantityStats(item, 0, 0);
+    }
+  }
+
+  private async attachQuantityStatsForItems(items: WorkItemResponse[]): Promise<WorkItemResponse[]> {
+    if (items.length === 0) {
+      return items;
+    }
+
+    try {
+      const result = await pool.query(
+        `SELECT
+           work_item_id,
+           COALESCE(SUM(quantity + COALESCE(overtime_quantity, 0)), 0) AS quantity_made,
+           COALESCE(SUM(COALESCE(overtime_quantity, 0)), 0) AS overtime_quantity_made
+         FROM work_records
+         WHERE work_item_id = ANY($1::uuid[])
+         GROUP BY work_item_id`,
+        [items.map((item) => item.id)]
+      );
+
+      const statsById = new Map<string, { quantityMade: number; overtimeQuantityMade: number }>();
+      for (const row of result.rows) {
+        statsById.set(row.work_item_id, {
+          quantityMade: parseFloat(row.quantity_made) || 0,
+          overtimeQuantityMade: parseFloat(row.overtime_quantity_made) || 0,
+        });
+      }
+
+      return items.map((item) => {
+        const stats = statsById.get(item.id);
+        return this.withQuantityStats(
+          item,
+          stats?.quantityMade ?? 0,
+          stats?.overtimeQuantityMade ?? 0
+        );
+      });
+    } catch (error) {
+      console.error('Error fetching quantity stats for work items:', error);
+      return items.map((item) => this.withQuantityStats(item, 0, 0));
     }
   }
 
@@ -201,11 +247,7 @@ class WorkItemModel {
     const result = await pool.query(query, values);
     const workItems = result.rows.map((row) => this.mapToWorkItemResponse(row));
     
-    const workItemsWithQuantity = await Promise.all(
-      workItems.map((item) => this.attachQuantityStats(item))
-    );
-    
-    return workItemsWithQuantity;
+    return this.attachQuantityStatsForItems(workItems);
   }
 
   async getWorkItemById(id: string): Promise<WorkItemResponse | null> {
