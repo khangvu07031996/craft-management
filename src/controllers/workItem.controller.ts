@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import workItemModel from '../models/workItem.model';
 import { CreateWorkItemDto, UpdateWorkItemDto } from '../types/work.types';
+import { deleteMediaForWorkItem } from './media.controller';
 
 export const getAllWorkItems = async (req: Request, res: Response) => {
   try {
@@ -317,6 +318,7 @@ export const updateWorkItem = async (req: Request, res: Response) => {
 export const deleteWorkItem = async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
+    await deleteMediaForWorkItem(id);
     const deleted = await workItemModel.deleteWorkItem(id);
 
     if (!deleted) {

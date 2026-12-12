@@ -220,7 +220,47 @@ export async function setupDatabase(): Promise<void> {
         console.warn('⚠️ Created source migration warning:', error.message);
       }
     }
-    
+
+    // Product media metadata stored in Postgres, files stored in Silo
+    try {
+      const mediaMigration = fs.readFileSync(
+        path.join(__dirname, 'create_media_assets_table.sql'),
+        'utf-8'
+      );
+      await pool.query(mediaMigration);
+      console.log('✅ Media assets table migration completed');
+    } catch (error: any) {
+      if (!error.message.includes('already exists') && !error.message.includes('duplicate') && !error.message.includes('column')) {
+        console.warn('⚠️ Media assets migration warning:', error.message);
+      }
+    }
+
+    try {
+      const employeeMediaMigration = fs.readFileSync(
+        path.join(__dirname, 'add_employee_id_to_media_assets.sql'),
+        'utf-8'
+      );
+      await pool.query(employeeMediaMigration);
+      console.log('✅ Employee avatar column migration for media_assets completed');
+    } catch (error: any) {
+      if (!error.message.includes('already exists') && !error.message.includes('duplicate') && !error.message.includes('column')) {
+        console.warn('⚠️ Employee media migration warning:', error.message);
+      }
+    }
+
+    try {
+      const userMediaMigration = fs.readFileSync(
+        path.join(__dirname, 'add_user_id_to_media_assets.sql'),
+        'utf-8'
+      );
+      await pool.query(userMediaMigration);
+      console.log('✅ User avatar column migration for media_assets completed');
+    } catch (error: any) {
+      if (!error.message.includes('already exists') && !error.message.includes('duplicate') && !error.message.includes('column')) {
+        console.warn('⚠️ User media migration warning:', error.message);
+      }
+    }
+
     console.log('✅ Database setup completed successfully');
   } catch (error) {
     console.error('❌ Error setting up database:', error);

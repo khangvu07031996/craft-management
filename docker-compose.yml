@@ -19,7 +19,29 @@ services:
       timeout: 5s
       retries: 5
 
+  silo:
+    image: docker.io/pgsty/silo:RELEASE.2026-12-07T07-00-00Z
+    container_name: craft-management-silo
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    environment:
+      MINIO_ROOT_USER: ${SILO_ROOT_USER:-siloadmin}
+      MINIO_ROOT_PASSWORD: ${SILO_ROOT_PASSWORD:-siloadmin-local-dev}
+      MINIO_BROWSER_REDIRECT_URL: ${SILO_CONSOLE_URL:-http://localhost:9001}
+    volumes:
+      - silo_data:/data
+    healthcheck:
+      test: ["CMD", "silo", "healthcheck", "ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 8
+
 volumes:
   postgres_data:
+    driver: local
+  silo_data:
     driver: local
 

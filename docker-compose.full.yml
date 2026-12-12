@@ -39,14 +39,45 @@ services:
       DB_PASSWORD: postgres
       JWT_SECRET: your-super-secret-jwt-key-change-this-in-production
       JWT_EXPIRES_IN: 7d
+      SILO_ENDPOINT: http://silo:9000
+      SILO_ACCESS_KEY: ${SILO_ROOT_USER:-siloadmin}
+      SILO_SECRET_KEY: ${SILO_ROOT_PASSWORD:-siloadmin-local-dev}
+      SILO_BUCKET: craft-media
+      SILO_PUBLIC_URL: ${SILO_PUBLIC_URL:-http://localhost:9000}
     depends_on:
       postgres:
         condition: service_healthy
+      silo:
+        condition: service_healthy
+    networks:
+      - app-network
+
+  silo:
+    image: docker.io/pgsty/silo:RELEASE.2026-12-07T07-00-00Z
+    container_name: craft-management-silo
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    environment:
+      MINIO_ROOT_USER: ${SILO_ROOT_USER:-siloadmin}
+      MINIO_ROOT_PASSWORD: ${SILO_ROOT_PASSWORD:-siloadmin-local-dev}
+      MINIO_BROWSER_REDIRECT_URL: ${SILO_CONSOLE_URL:-http://localhost:9001}
+    volumes:
+      - silo_data:/data
+    healthcheck:
+      test: ["CMD", "silo", "healthcheck", "ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 8
     networks:
       - app-network
 
 volumes:
   postgres_data:
+    driver: local
+  silo_data:
     driver: local
 
 networks:

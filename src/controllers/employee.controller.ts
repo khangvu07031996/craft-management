@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import employeeModel from '../models/employee.model';
+import { deleteMediaForEmployee } from './media.controller';
 import { CreateEmployeeDto, UpdateEmployeeDto } from '../types/employee.types';
 
 class EmployeeController {
@@ -293,6 +294,7 @@ class EmployeeController {
     try {
       const { id } = req.params;
 
+      await deleteMediaForEmployee(id);
       const deleted = await employeeModel.deleteEmployee(id);
       if (!deleted) {
         res.status(404).json({

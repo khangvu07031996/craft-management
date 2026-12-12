@@ -4,6 +4,7 @@ import userRoutes from './user.routes';
 import employeeRoutes from './employee.routes';
 import workRoutes from './work.routes';
 import botRoutes from './bot.routes';
+import mediaRoutes from './media.routes';
 
 const router = Router();
 
@@ -13,6 +14,7 @@ router.use('/users', userRoutes);
 router.use('/employees', employeeRoutes);
 router.use('/work', workRoutes);
 router.use('/bots', botRoutes);
+router.use('/media', mediaRoutes);
 
 // Health check endpoint
 router.get('/health', (_req, res) => {

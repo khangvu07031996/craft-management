@@ -1,0 +1,23 @@
+# Production Silo service. Merge into /opt/craft/deploy/docker-compose.prod.yml
+# or run beside it on the same Docker network as nginx.
+services:
+  silo:
+    image: docker.io/pgsty/silo:RELEASE.2026-12-07T07-00-00Z
+    container_name: craft-silo
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${SILO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${SILO_ROOT_PASSWORD}
+      MINIO_SERVER_URL: https://media.thucongmyngheviet.com
+      MINIO_BROWSER_REDIRECT_URL: https://silo.thucongmyngheviet.com
+    volumes:
+      - /opt/craft/silo-data:/data
+    expose:
+      - "9000"
+      - "9001"
+    healthcheck:
+      test: ["CMD", "silo", "healthcheck", "ready"]
+      interval: 30s
+      timeout: 10s
+      retries: 5

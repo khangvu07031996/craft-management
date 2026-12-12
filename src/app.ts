@@ -8,6 +8,7 @@ import { requestLogger } from './middleware/logger.middleware';
 import { notFoundHandler, errorHandler } from './middleware/error.middleware';
 import { setupDatabase } from './database/setup';
 import { startTelegramPoller } from './bots/telegramPoller';
+import { ensureSiloBucket } from './services/silo.service';
 
 // Load environment variables
 dotenv.config();
@@ -67,6 +68,13 @@ async function startServer() {
   try {
     // Setup database tables
     await setupDatabase();
+
+    try {
+      await ensureSiloBucket();
+      console.log('✅ Silo media bucket is ready');
+    } catch (error: any) {
+      console.warn('⚠️ Silo media storage is not ready:', error.message);
+    }
     
     // Start server
     app.listen(PORT, () => {
