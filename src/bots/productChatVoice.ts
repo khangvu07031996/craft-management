@@ -73,6 +73,7 @@ export const helpText = (speaker?: ChatSpeaker, now: Date = new Date()): string 
     '• 12: giá mối dùng chung',
     '• 100: số lượng',
     '• 43: số mối/SP dùng chung',
+    '• khách ngoài hoặc nội bộ: loại hàng lúc xuất',
     '• A 15 80: chỉ cỡ A đổi thành giá 15, 80 mối',
     '',
     '12 100 43 là giá, số lượng, số mối.',

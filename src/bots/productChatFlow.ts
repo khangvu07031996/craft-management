@@ -100,6 +100,7 @@ const templateFromDraft = (draft: ProductDraft): ProductDraft => {
     pricePerWeld: draft.pricePerWeld,
     weldsPerItem: draft.weldsPerItem,
     overtimeRatioDivisor: draft.overtimeRatioDivisor,
+    fulfillmentType: draft.fulfillmentType,
   };
 };
 
@@ -117,7 +118,7 @@ const repeatPrompt = (template: ProductDraft): string => {
   const sizes = (template.sizes || []).join(' ') || '?';
   return [
     'Bác tạo tiếp cùng mẫu không ạ?',
-    `Cùng cỡ ${sizes} · ${template.difficultyLevel || '?'} · ${sharedPrice(template) ?? '?'}₫/mối · ${sharedWelds(template) ?? '?'} mối.`,
+    `Cùng cỡ ${sizes} · ${template.difficultyLevel || '?'} · ${template.fulfillmentType === 'internal' ? 'nội bộ' : 'khách ngoài'} · ${sharedPrice(template) ?? '?'}₫/mối · ${sharedWelds(template) ?? '?'} mối.`,
     `Bác gửi tên và số lượng, ví dụ: ${REPEAT_EXAMPLE}`,
     'Gõ không để dừng ạ.',
   ].join('\n');
@@ -134,7 +135,8 @@ const looksLikeFullProduct = (text: string, parsed: ReturnType<typeof parseProdu
       parsed.draft.shape ||
       parsed.draft.difficultyLevel ||
       parsed.draft.overtimeRatioDivisor ||
-      parsed.draft.estimatedDeliveryDate
+      parsed.draft.estimatedDeliveryDate ||
+      parsed.draft.fulfillmentType
   );
   const numericOnly = /^(?:[\d.,]+|\s|sl|so luong|qty|gia|price|moi|han)+$/i.test(text);
   const hasModelName = /\b\d{4,}\b/.test(text) && /[A-Za-zÀ-ỹ]/.test(text);
@@ -220,7 +222,8 @@ const askForMissing = (draft: ProductDraft): string =>
     `Bác gửi tiếp phần thiếu giúp cháu, ví dụ: ${missingFollowUpExample(draft)}`,
   ].join('\n');
 
-const missingFollowUpExample = (_draft: ProductDraft): string => 'khó 12 100 43';
+const missingFollowUpExample = (draft: ProductDraft): string =>
+  draft.fulfillmentType ? 'khó 12 100 43' : 'khó 12 100 43 nội bộ';
 
 const sizesHaveDifferentSpecs = (draft: ProductDraft): boolean => {
   const sizes = draft.sizes || [];
@@ -262,6 +265,7 @@ const toCreateDto = (draft: ProductDraft): CreateWorkItemDto => {
     maxOvertimeQuantity: first?.maxOvertimeQuantity,
     sizeSpecs,
     createdSource: 'cua',
+    fulfillmentType: draft.fulfillmentType || 'customer',
   };
 };
 
@@ -332,7 +336,8 @@ export const handleProductChat = async (
       parsed.draft.shape ||
       parsed.draft.difficultyLevel ||
       parsed.draft.overtimeRatioDivisor ||
-      parsed.draft.estimatedDeliveryDate
+      parsed.draft.estimatedDeliveryDate ||
+      parsed.draft.fulfillmentType
   );
   const canUseNumericFollowUp = sessionHasDraft && incomingNumberCount > 0;
   const numericOnly = /^(?:[\d.,]+|\s|sl|so luong|qty|gia|price|moi|han)+$/i.test(text);
@@ -374,6 +379,7 @@ export const handleProductChat = async (
       `${item.productCode} · ${item.name}`,
       `${item.difficultyLevel} · ${item.pricePerWeld}₫/mối · ${item.weldsPerItem} mối`,
       `SL ${item.quantityMade || 0}/${item.totalQuantity} · tăng ca ${item.overtimeQuantityMade || 0}/${item.maxOvertimeQuantity}`,
+      `Loại hàng: ${item.fulfillmentType === 'internal' ? 'Nội bộ' : item.fulfillmentType === 'customer' ? 'Khách ngoài' : 'Chưa phân loại'}`,
       `Trạng thái: ${item.status}`,
     ].join('\n');
   }

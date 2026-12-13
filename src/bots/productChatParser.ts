@@ -19,6 +19,7 @@ export interface ProductDraft {
   weight?: number;
   maxOvertimeQuantity?: number;
   overtimeRatioDivisor?: number;
+  fulfillmentType?: 'customer' | 'internal';
 }
 
 export interface ParsedProductMessage {
@@ -52,8 +53,8 @@ const STOP_WORDS = new Set([
 const SIZE_ORDER = ['A', 'B', 'C', 'D', 'E', 'F'];
 
 export const SIZE_OVERRIDE_EXAMPLE = 'A 15 80';
-export const MULTI_SIZE_EXAMPLE = 'Quây cây 2028 vuông A D khó 12 100 43';
-export const SINGLE_SIZE_EXAMPLE = 'Quây cây 2028 vuông A khó 12 100 43';
+export const MULTI_SIZE_EXAMPLE = 'Quây cây 2028 vuông A D khó 12 100 43 nội bộ';
+export const SINGLE_SIZE_EXAMPLE = 'Quây cây 2028 vuông A khó 12 100 43 khách ngoài';
 
 export const stripDiacritics = (value: string): string =>
   value
@@ -117,6 +118,9 @@ export const missingDraftFields = (draft: ProductDraft): string[] => {
       return quantity !== undefined && quantity > 0;
     }));
   if (!hasQuantity) missing.push('số lượng');
+  if (draft.fulfillmentType !== 'customer' && draft.fulfillmentType !== 'internal') {
+    missing.push('loại hàng (khách ngoài / nội bộ)');
+  }
   return missing;
 };
 
@@ -132,7 +136,8 @@ export const hasRecognizedProductFields = (draft: ProductDraft): boolean =>
       draft.maxOvertimeQuantity !== undefined ||
       draft.overtimeRatioDivisor !== undefined ||
       draft.estimatedDeliveryDate ||
-      draft.weight !== undefined
+      draft.weight !== undefined ||
+      Boolean(draft.fulfillmentType)
   );
 
 const originalTokens = (value: string): string[] => value.trim().split(/\s+/).filter(Boolean);
@@ -271,6 +276,12 @@ export const parseProductMessage = (rawText: string): ParsedProductMessage => {
       const month = dateMatch[2].padStart(2, '0');
       draft.estimatedDeliveryDate = `${dateMatch[3]}-${month}-${day}`;
     }
+  }
+
+  const customerMatch = /\bkhach ngoai\b/.test(text);
+  const internalMatch = /\bnoi bo\b/.test(text);
+  if (customerMatch !== internalMatch) {
+    draft.fulfillmentType = customerMatch ? 'customer' : 'internal';
   }
 
   const labeledQty = text.match(/(?:sl|so luong|qty)\s*[:=]?\s*(\d+(?:[.,]\d+)?)/);
@@ -473,9 +484,20 @@ export const parseProductMessage = (rawText: string): ParsedProductMessage => {
     draft.maxOvertimeQuantity = Math.floor(draft.totalQuantity / draft.overtimeRatioDivisor);
   }
 
-  const descriptionTokens = original
-    .split(/\s+/)
-    .filter((token) => {
+  const rawTokens = original.split(/\s+/).filter(Boolean);
+  const skipFulfillment = new Set<number>();
+  for (let index = 0; index < rawTokens.length - 1; index += 1) {
+    const first = normalize(rawTokens[index]);
+    const second = normalize(rawTokens[index + 1]);
+    if ((first === 'khach' && second === 'ngoai') || (first === 'noi' && second === 'bo')) {
+      skipFulfillment.add(index);
+      skipFulfillment.add(index + 1);
+    }
+  }
+
+  const descriptionTokens = rawTokens
+    .filter((token, index) => {
+      if (skipFulfillment.has(index)) return false;
       const plain = normalize(token);
       if (!plain) return false;
       if (STOP_WORDS.has(plain)) return false;
@@ -498,6 +520,9 @@ export const parseProductMessage = (rawText: string): ParsedProductMessage => {
   };
 };
 
+export const fulfillmentLabel = (value?: 'customer' | 'internal'): string =>
+  value === 'internal' ? 'Nội bộ' : value === 'customer' ? 'Khách ngoài' : 'Chưa chọn loại';
+
 export const summarizeDraft = (draft: ProductDraft): string => {
   const sizes = draft.sizes || [];
   const overtimeFor = (quantity?: number, maxOvertime?: number) => {
@@ -510,7 +535,7 @@ export const summarizeDraft = (draft: ProductDraft): string => {
     const sharedQty = draft.totalQuantity;
     const lines = [
       draft.description || 'Không mô tả',
-      [draft.shape || 'Không hình', draft.difficultyLevel || '?'].join(' · '),
+      [draft.shape || 'Không hình', draft.difficultyLevel || '?', fulfillmentLabel(draft.fulfillmentType)].join(' · '),
       ...sizes.map((size) => {
         const spec = sizeSpecOf(draft, size);
         const quantity = spec?.totalQuantity ?? sharedQty;
@@ -536,6 +561,7 @@ export const summarizeDraft = (draft: ProductDraft): string => {
     draft.shape || 'Không hình',
     `Cỡ ${sizes.join('/') || '?'}`,
     draft.difficultyLevel || '?',
+    fulfillmentLabel(draft.fulfillmentType),
     `${price ?? '?'}₫/mối`,
     `${quantity ?? '?'} SP`,
     `${welds ?? '?'} mối`,

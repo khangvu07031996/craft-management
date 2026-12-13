@@ -6,6 +6,8 @@ import workRoutes from './work.routes';
 import botRoutes from './bot.routes';
 import mediaRoutes from './media.routes';
 import materialRoutes from './material.routes';
+import shipmentRoutes from './shipment.routes';
+import dealerRoutes from './dealer.routes';
 
 const router = Router();
 
@@ -17,6 +19,8 @@ router.use('/work', workRoutes);
 router.use('/bots', botRoutes);
 router.use('/media', mediaRoutes);
 router.use('/materials', materialRoutes);
+router.use('/shipments', shipmentRoutes);
+router.use('/dealers', dealerRoutes);
 
 // Health check endpoint
 router.get('/health', (_req, res) => {

@@ -255,7 +255,9 @@ class UserController {
         return;
       }
 
-      // Create user with employee role
+      const accountRole = accountData.accountRole === 'dispatcher' ? UserRole.DISPATCHER : UserRole.EMPLOYEE;
+
+      // Create user linked to the employee. Dispatcher accounts only manage steel workshop shipping.
       const newUser = await userModel.createUser({
         email: accountData.email,
         password: accountData.password,
@@ -263,7 +265,7 @@ class UserController {
         lastName: accountData.lastName,
         phoneNumber: accountData.phoneNumber,
         address: accountData.address,
-        role: UserRole.EMPLOYEE,
+        role: accountRole,
         employeeId: employeeId,
       });
 
@@ -272,7 +274,9 @@ class UserController {
 
       res.status(201).json({
         success: true,
-        message: 'Employee account created successfully',
+        message: accountRole === UserRole.DISPATCHER
+          ? 'Dispatcher account created successfully'
+          : 'Employee account created successfully',
         data: {
           user: newUser,
           employee: employee,

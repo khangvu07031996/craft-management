@@ -57,3 +57,6 @@ export const requireMember = requireRole(UserRole.MEMBER, UserRole.ADMIN);
 // Shorthand for employee or admin routes
 export const requireEmployee = requireRole(UserRole.EMPLOYEE, UserRole.ADMIN);
 
+// Warehouse shipping staff or admin
+export const requireDispatcher = requireRole(UserRole.DISPATCHER, UserRole.ADMIN);
+

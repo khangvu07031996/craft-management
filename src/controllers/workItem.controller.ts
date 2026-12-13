@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import workItemModel from '../models/workItem.model';
+import shipmentModel from '../models/shipment.model';
 import { CreateWorkItemDto, UpdateWorkItemDto } from '../types/work.types';
 import { deleteMediaForWorkItem } from './media.controller';
 
@@ -224,6 +225,27 @@ export const createWorkItem = async (req: Request, res: Response) => {
       });
     }
 
+    if (workItemData.fulfillmentType !== 'customer' && workItemData.fulfillmentType !== 'internal') {
+      return res.status(400).json({
+        success: false,
+        message: 'Phải chọn loại hàng: khách ngoài hoặc nội bộ',
+      });
+    }
+
+    if (workItemData.existingSequence) {
+      const now = new Date();
+      const sequences = await workItemModel.getSequencesInMonth(now.getFullYear(), now.getMonth() + 1);
+      const existing = sequences.find((item) => item.sequence === workItemData.existingSequence);
+      if (existing?.fulfillmentType && existing.fulfillmentType !== workItemData.fulfillmentType) {
+        return res.status(400).json({
+          success: false,
+          message: existing.fulfillmentType === 'internal'
+            ? 'STT này đang là hàng nội bộ. Cỡ mới phải cùng loại.'
+            : 'STT này đang là hàng khách ngoài. Cỡ mới phải cùng loại.',
+        });
+      }
+    }
+
     // Optional: Normalize empty strings
     if (workItemData.description !== undefined && workItemData.description.trim() === '') {
       workItemData.description = undefined;
@@ -290,6 +312,31 @@ export const updateWorkItem = async (req: Request, res: Response) => {
       });
     }
 
+    if (workItemData.fulfillmentType !== 'customer' && workItemData.fulfillmentType !== 'internal') {
+      return res.status(400).json({
+        success: false,
+        message: 'Phải chọn loại hàng: khách ngoài hoặc nội bộ',
+      });
+    }
+
+    const current = await workItemModel.getWorkItemById(id);
+    if (!current) {
+      return res.status(404).json({
+        success: false,
+        message: 'Work item not found',
+      });
+    }
+
+    if (current.fulfillmentType && current.fulfillmentType !== workItemData.fulfillmentType) {
+      const hasShipment = await shipmentModel.hasActiveShipment(id);
+      if (hasShipment) {
+        return res.status(400).json({
+          success: false,
+          message: 'Sản phẩm đã có phiếu xuất, không đổi được loại khách ngoài hoặc nội bộ',
+        });
+      }
+    }
+
     const workItem = await workItemModel.updateWorkItem(id, workItemData);
 
     if (!workItem) {
@@ -318,6 +365,13 @@ export const updateWorkItem = async (req: Request, res: Response) => {
 export const deleteWorkItem = async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
+    const shipmentModel = (await import('../models/shipment.model')).default;
+    if (await shipmentModel.workItemHasShippingHistory(id)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Sản phẩm đã có phiếu xuất hoặc phiếu nhập đại lý nên không xóa được',
+      });
+    }
     await deleteMediaForWorkItem(id);
     const deleted = await workItemModel.deleteWorkItem(id);
 

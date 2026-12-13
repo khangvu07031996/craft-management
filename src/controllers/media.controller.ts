@@ -6,6 +6,7 @@ import workItemModel from '../models/workItem.model';
 import materialIntakeModel from '../models/materialIntake.model';
 import employeeModel from '../models/employee.model';
 import userModel from '../models/user.model';
+import { UserRole } from '../types/user.types';
 import { isSiloReady, putMediaObject, removeMediaObject } from '../services/silo.service';
 
 const ALLOWED_MIME = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif']);
@@ -150,6 +151,21 @@ export const deleteMedia = async (req: Request, res: Response) => {
     const asset = await mediaModel.getById(req.params.id);
     if (!asset) {
       return res.status(404).json({ success: false, message: 'Không tìm thấy media' });
+    }
+
+    const user = req.user?.userId ? await userModel.getUserById(req.user.userId) : null;
+    if (!user) {
+      return res.status(401).json({ success: false, message: 'Chưa đăng nhập' });
+    }
+    const canDeleteOwnPhoto =
+      user.role === UserRole.DISPATCHER &&
+      Boolean(asset.workItemId) &&
+      asset.createdBy === user.id;
+    if (user.role !== UserRole.ADMIN && !canDeleteOwnPhoto) {
+      return res.status(403).json({
+        success: false,
+        message: 'Chỉ xóa được ảnh sản phẩm do mình thêm',
+      });
     }
 
     await removeMediaObject(asset.objectKey);

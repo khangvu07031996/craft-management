@@ -299,6 +299,58 @@ export async function setupDatabase(): Promise<void> {
         console.warn('⚠️ Material media migration warning:', error.message);
       }
     }
+
+    try {
+      const shipmentMigration = fs.readFileSync(
+        path.join(__dirname, 'add_dispatcher_and_shipments.sql'),
+        'utf-8'
+      );
+      await pool.query(shipmentMigration);
+      console.log('✅ Dispatcher role and shipment tables migration completed');
+    } catch (error: any) {
+      if (!error.message.includes('already exists') && !error.message.includes('duplicate') && !error.message.includes('column')) {
+        console.warn('⚠️ Shipment migration warning:', error.message);
+      }
+    }
+
+    try {
+      const fulfillmentMigration = fs.readFileSync(
+        path.join(__dirname, 'add_fulfillment_type_to_work_items.sql'),
+        'utf-8'
+      );
+      await pool.query(fulfillmentMigration);
+      console.log('✅ Fulfillment type column migration for work_items completed');
+    } catch (error: any) {
+      if (!error.message.includes('already exists') && !error.message.includes('duplicate') && !error.message.includes('column')) {
+        console.warn('⚠️ Fulfillment type migration warning:', error.message);
+      }
+    }
+
+    try {
+      const dealerMigration = fs.readFileSync(
+        path.join(__dirname, 'create_dealers_table.sql'),
+        'utf-8'
+      );
+      await pool.query(dealerMigration);
+      console.log('✅ Dealers table migration completed');
+    } catch (error: any) {
+      if (!error.message.includes('already exists') && !error.message.includes('duplicate') && !error.message.includes('column')) {
+        console.warn('⚠️ Dealers migration warning:', error.message);
+      }
+    }
+
+    try {
+      const actorMigration = fs.readFileSync(
+        path.join(__dirname, 'add_shipment_actor_snapshot.sql'),
+        'utf-8'
+      );
+      await pool.query(actorMigration);
+      console.log('✅ Shipment actor snapshot migration completed');
+    } catch (error: any) {
+      if (!error.message.includes('already exists') && !error.message.includes('duplicate') && !error.message.includes('column')) {
+        console.warn('⚠️ Shipment actor snapshot migration warning:', error.message);
+      }
+    }
     
     console.log('✅ Database setup completed successfully');
   } catch (error) {

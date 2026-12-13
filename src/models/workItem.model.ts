@@ -108,6 +108,9 @@ class WorkItemModel {
       estimatedDeliveryDate: row.estimated_delivery_date_str || formatDate(row.estimated_delivery_date),
       weight: row.weight_kg !== null && row.weight_kg !== undefined ? parseFloat(row.weight_kg) : undefined,
       createdSource: row.created_source === 'cua' ? 'cua' : 'admin',
+      fulfillmentType: row.fulfillment_type === 'customer' || row.fulfillment_type === 'internal'
+        ? row.fulfillment_type
+        : undefined,
       maxOvertimeQuantity:
         row.max_overtime_quantity !== null && row.max_overtime_quantity !== undefined
           ? parseInt(row.max_overtime_quantity, 10)
@@ -180,12 +183,13 @@ class WorkItemModel {
     productCodes: string[];
     description?: string;
     shape?: string;
+    fulfillmentType?: 'customer' | 'internal';
   }>> {
     const prefix = `${year.toString().slice(-2)}${month.toString().padStart(2, '0')}`;
     const pattern = `${prefix}%`;
     
     const query = `
-      SELECT product_code, size, description, shape
+      SELECT product_code, size, description, shape, fulfillment_type
       FROM work_items
       WHERE product_code LIKE $1 AND product_code IS NOT NULL
       ORDER BY product_code DESC
@@ -199,6 +203,7 @@ class WorkItemModel {
       productCodes: string[];
       descriptions: Set<string>;
       shapes: Set<string>;
+      fulfillmentTypes: Set<'customer' | 'internal'>;
     }>();
     
     result.rows.forEach(row => {
@@ -212,7 +217,8 @@ class WorkItemModel {
           sizes: [], 
           productCodes: [], 
           descriptions: new Set(), 
-          shapes: new Set() 
+          shapes: new Set(),
+          fulfillmentTypes: new Set(),
         });
       }
       
@@ -221,6 +227,9 @@ class WorkItemModel {
       data.productCodes.push(code);
       if (row.description) data.descriptions.add(row.description);
       if (row.shape) data.shapes.add(row.shape);
+      if (row.fulfillment_type === 'customer' || row.fulfillment_type === 'internal') {
+        data.fulfillmentTypes.add(row.fulfillment_type);
+      }
     });
     
     return Array.from(sequenceMap.entries())
@@ -229,7 +238,8 @@ class WorkItemModel {
         sizes: data.sizes,
         productCodes: data.productCodes,
         description: Array.from(data.descriptions)[0], // First item's description
-        shape: Array.from(data.shapes)[0] // First item's shape
+        shape: Array.from(data.shapes)[0], // First item's shape
+        fulfillmentType: data.fulfillmentTypes.size === 1 ? Array.from(data.fulfillmentTypes)[0] : undefined,
       }))
       .sort((a, b) => b.sequence - a.sequence); // Sort DESC (newest first)
   }
@@ -302,6 +312,7 @@ class WorkItemModel {
   async createWorkItem(workItemData: CreateWorkItemDto): Promise<WorkItemResponse[]> {
     const { description, shape, sizes, existingSequence, difficultyLevel, estimatedDeliveryDate, weight } = workItemData;
     const createdSource = workItemData.createdSource === 'cua' ? 'cua' : 'admin';
+    const fulfillmentType = workItemData.fulfillmentType;
 
     const now = new Date();
     const year = now.getFullYear();
@@ -327,7 +338,7 @@ class WorkItemModel {
         try {
           return await this.insertWorkItemsForSizes(
             year, month, sequence, this.resolveSizeSpecs(workItemData, sizesToCreate),
-            description, shape, difficultyLevel, estimatedDeliveryDate, weight, createdSource
+            description, shape, difficultyLevel, estimatedDeliveryDate, weight, createdSource, fulfillmentType
           );
         } catch (err: any) {
           if (err.code === '23505' && attempt < maxRetries - 1) {
@@ -343,7 +354,7 @@ class WorkItemModel {
     
     return await this.insertWorkItemsForSizes(
       year, month, sequence, this.resolveSizeSpecs(workItemData, sizesToCreate),
-      description, shape, difficultyLevel, estimatedDeliveryDate, weight, createdSource
+      description, shape, difficultyLevel, estimatedDeliveryDate, weight, createdSource, fulfillmentType
     );
   }
 
@@ -357,7 +368,8 @@ class WorkItemModel {
     difficultyLevel?: string,
     estimatedDeliveryDate?: string,
     weight?: number,
-    createdSource: 'admin' | 'cua' = 'admin'
+    createdSource: 'admin' | 'cua' = 'admin',
+    fulfillmentType: 'customer' | 'internal' = 'customer'
   ): Promise<WorkItemResponse[]> {
     const createdItems: WorkItemResponse[] = [];
     for (const spec of sizeSpecs) {
@@ -366,8 +378,8 @@ class WorkItemModel {
       const name = this.generateName(productCode, description, shape);
       
       const result = await pool.query(
-        `INSERT INTO work_items (name, product_code, size, shape, description, difficulty_level, price_per_weld, total_quantity, welds_per_item, status, estimated_delivery_date, weight_kg, max_overtime_quantity, created_source)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'Tạo mới', $10, $11, $12, $13)
+        `INSERT INTO work_items (name, product_code, size, shape, description, difficulty_level, price_per_weld, total_quantity, welds_per_item, status, estimated_delivery_date, weight_kg, max_overtime_quantity, created_source, fulfillment_type)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'Tạo mới', $10, $11, $12, $13, $14)
          RETURNING *, TO_CHAR(estimated_delivery_date, 'YYYY-MM-DD') as estimated_delivery_date_str`,
         [
           name, 
@@ -382,7 +394,8 @@ class WorkItemModel {
           estimatedDeliveryDate || null, 
           weight !== undefined ? weight : null,
           spec.maxOvertimeQuantity !== undefined ? spec.maxOvertimeQuantity : this.defaultMaxOvertimeQuantity(spec.totalQuantity),
-          createdSource
+          createdSource,
+          fulfillmentType
         ]
       );
 
@@ -464,6 +477,12 @@ class WorkItemModel {
     if (workItemData.weight !== undefined) {
       updates.push(`weight_kg = $${paramCount}`);
       values.push(workItemData.weight !== null && workItemData.weight !== undefined ? workItemData.weight : null);
+      paramCount++;
+    }
+
+    if (workItemData.fulfillmentType !== undefined) {
+      updates.push(`fulfillment_type = $${paramCount}`);
+      values.push(workItemData.fulfillmentType);
       paramCount++;
     }
 

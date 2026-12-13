@@ -294,7 +294,8 @@ export const updateWorkRecord = async (req: Request, res: Response) => {
       error.message.includes('đang vượt quá tổng số lượng tăng ca còn lại') ||
       error.message.includes('vượt quá 24 giờ') ||
       error.message.includes('Work item not found') ||
-      error.message.includes('Work item is required')
+      error.message.includes('Work item is required') ||
+      error.message.includes('không được nhỏ hơn số đã xuất')
     );
     const statusCode = isValidationError ? 400 : 500;
     return res.status(statusCode).json({
@@ -358,9 +359,10 @@ export const deleteWorkRecord = async (req: Request, res: Response) => {
     });
   } catch (error: any) {
     console.error('Error deleting work record:', error);
-    return res.status(500).json({
+    const statusCode = error.message?.includes('không được nhỏ hơn số đã xuất') ? 400 : 500;
+    return res.status(statusCode).json({
       success: false,
-      message: 'Failed to delete work record',
+      message: statusCode === 400 ? error.message : 'Failed to delete work record',
       error: error.message,
     });
   }

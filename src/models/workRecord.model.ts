@@ -463,6 +463,12 @@ class WorkRecordModel {
       const newQuantity = quantity + (overtimeQuantity || 0);
       // Calculate: existingTotal (excluding current record) + newQuantity
       const newTotal = existingTotal + newQuantity;
+      const shipmentModel = (await import('./shipment.model')).default;
+      await shipmentModel.assertMadeCoversShipped(workItemId, newTotal);
+      if (existing.workItemId && existing.workItemId !== workItemId) {
+        const previousMade = await this.getTotalQuantityMadeByWorkItem(existing.workItemId, id);
+        await shipmentModel.assertMadeCoversShipped(existing.workItemId, previousMade);
+      }
       
       if (newTotal > workItem.totalQuantity) {
         throw new Error(
@@ -615,6 +621,11 @@ class WorkRecordModel {
     // Get work item ID before deleting
     const existing = await this.getWorkRecordById(id);
     const workItemId = existing?.workItemId;
+    if (workItemId) {
+      const remainingMade = await this.getTotalQuantityMadeByWorkItem(workItemId, id);
+      const shipmentModel = (await import('./shipment.model')).default;
+      await shipmentModel.assertMadeCoversShipped(workItemId, remainingMade);
+    }
 
     const result = await pool.query('DELETE FROM work_records WHERE id = $1 RETURNING id', [id]);
     const deleted = result.rows.length > 0;
