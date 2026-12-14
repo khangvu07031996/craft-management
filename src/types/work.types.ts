@@ -308,6 +308,84 @@ export interface OvertimeConfigResponse {
   updatedAt: Date;
 }
 
+export interface YearSummaryMonthRow {
+  month: number;
+  workDays: number;
+  totalQuantity: number;
+  workAmount: number;
+  overtimeHours: number;
+  overtimeQuantity: number;
+  paidNet: number;
+  unpaidNet: number;
+}
+
+export interface YearSummarySalarySlip {
+  id: string;
+  year: number;
+  month: number;
+  dateFrom?: string;
+  dateTo?: string;
+  totalWorkDays: number;
+  totalAmount: number;
+  allowances: number;
+  advancePayment: number;
+  netAmount: number;
+  status: 'Tạm tính' | 'Thanh toán';
+  paidAt?: string | null;
+}
+
+export interface YearSummaryEmployeeRow {
+  employeeId: string;
+  firstName: string;
+  lastName: string;
+  employeeCode: string;
+  department: string | null;
+  status: string | null;
+  workDays: number;
+  totalQuantity: number;
+  workAmount: number;
+  overtimeHours: number;
+  overtimeQuantity: number;
+  productTypeCount: number;
+  paidSlipCount: number;
+  unpaidSlipCount: number;
+  paidAmount: number;
+  paidAllowances: number;
+  paidAdvance: number;
+  paidNet: number;
+  unpaidAmount: number;
+  unpaidAllowances: number;
+  unpaidAdvance: number;
+  unpaidNet: number;
+  months: YearSummaryMonthRow[];
+  salarySlips: YearSummarySalarySlip[];
+}
+
+export interface YearSummaryReportSummary {
+  employeeCount: number;
+  employeesWithWork: number;
+  workDays: number;
+  totalQuantity: number;
+  workAmount: number;
+  overtimeHours: number;
+  overtimeQuantity: number;
+  paidSlipCount: number;
+  unpaidSlipCount: number;
+  paidNet: number;
+  unpaidNet: number;
+}
+
+/** GET /work/reports/year-summary — tổng kết năm, mặc định năm hiện tại tính đến hôm nay */
+export interface YearSummaryReport {
+  year: number;
+  periodLabel: string;
+  dateFrom: string;
+  dateTo: string;
+  runningYear: boolean;
+  summary: YearSummaryReportSummary;
+  employees: YearSummaryEmployeeRow[];
+}
+
 export interface CreateOvertimeConfigDto {
   workTypeId: string;
   overtimePricePerWeld?: number;

@@ -56,6 +56,7 @@ router.get('/reports/weekly', requireAdmin, workReportController.getWeeklyReport
 router.get('/reports/monthly', requireAdmin, workReportController.getMonthlyReport);
 router.get('/reports/payroll-period', requireAdmin, workReportController.getPayrollPeriodReport);
 router.get('/reports/top-performers', requireAdmin, workReportController.getTopPerformersReport);
+router.get('/reports/year-summary', requireEmployee, workReportController.getYearSummaryReport);
 
 // Overtime Config routes - allow employee to read, admin to write
 router.get('/overtime-configs', requireEmployee, overtimeConfigController.getAllOvertimeConfigs);

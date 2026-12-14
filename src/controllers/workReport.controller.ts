@@ -1,5 +1,7 @@
 import { Request, Response } from 'express';
 import pool from '../config/database';
+import userModel from '../models/user.model';
+import { UserRole } from '../types/user.types';
 import {
   WorkReport,
   PayrollPeriodReport,
@@ -8,6 +10,10 @@ import {
   TopPerformersReport,
   TopPerformerRankRow,
   TopPerformerMetricKey,
+  YearSummaryReport,
+  YearSummaryEmployeeRow,
+  YearSummaryMonthRow,
+  YearSummarySalarySlip,
 } from '../types/work.types';
 
 const TOP_PERFORMER_METRICS_ALL: TopPerformerMetricKey[] = [
@@ -850,6 +856,386 @@ export const getTopPerformersReport = async (req: Request, res: Response) => {
     return res.status(500).json({
       success: false,
       message: 'Failed to generate top performers report',
+      error: error.message,
+    });
+  }
+};
+
+function todayInVietnam(): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+}
+
+function emptyMonth(month: number): YearSummaryMonthRow {
+  return {
+    month,
+    workDays: 0,
+    totalQuantity: 0,
+    workAmount: 0,
+    overtimeHours: 0,
+    overtimeQuantity: 0,
+    paidNet: 0,
+    unpaidNet: 0,
+  };
+}
+
+function emptyEmployeeMonths(): YearSummaryMonthRow[] {
+  return Array.from({ length: 12 }, (_, index) => emptyMonth(index + 1));
+}
+
+function money(value: unknown): number {
+  return parseFloat(String(value ?? 0)) || 0;
+}
+
+function intValue(value: unknown): number {
+  return parseInt(String(value ?? 0), 10) || 0;
+}
+
+export const getYearSummaryReport = async (req: Request, res: Response) => {
+  try {
+    const { year, department, employee_id, full_year } = req.query;
+    const yearNum = year ? parseInt(year as string, 10) : new Date().getFullYear();
+
+    if (!Number.isInteger(yearNum) || yearNum < 2000 || yearNum > 2100) {
+      return res.status(400).json({
+        success: false,
+        message: 'Năm không hợp lệ',
+      });
+    }
+
+    const user = req.user?.userId ? await userModel.getUserById(req.user.userId) : null;
+    if (!user) {
+      return res.status(401).json({
+        success: false,
+        message: 'Authentication required',
+      });
+    }
+
+    let scopedEmployeeId = typeof employee_id === 'string' && employee_id.trim() ? employee_id.trim() : undefined;
+    if (user.role === UserRole.EMPLOYEE) {
+      if (!user.employeeId) {
+        return res.status(403).json({
+          success: false,
+          message: 'Tài khoản nhân viên chưa gắn hồ sơ nhân viên',
+        });
+      }
+      scopedEmployeeId = user.employeeId;
+    } else if (user.role !== UserRole.ADMIN) {
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied',
+      });
+    }
+
+    const today = todayInVietnam();
+    const currentYear = parseInt(today.slice(0, 4), 10);
+    const forceFullYear = String(full_year).toLowerCase() === 'true';
+    const runningYear = yearNum === currentYear && !forceFullYear;
+    const dateFrom = `${yearNum}-01-01`;
+    const dateTo = runningYear ? today : `${yearNum}-12-31`;
+    const periodLabel = runningYear
+      ? `Năm chạy ${yearNum} (đến ${dateTo.split('-').reverse().join('/')})`
+      : `Năm ${yearNum}`;
+
+    const employeeConditions: string[] = [];
+    const employeeValues: unknown[] = [];
+    let employeeParam = 1;
+
+    if (scopedEmployeeId) {
+      employeeConditions.push(`e.id = $${employeeParam}`);
+      employeeValues.push(scopedEmployeeId);
+      employeeParam++;
+    } else if (typeof department === 'string' && department.trim()) {
+      employeeConditions.push(`e.department = $${employeeParam}`);
+      employeeValues.push(department.trim());
+      employeeParam++;
+    }
+
+    const employeeWhere = employeeConditions.length ? `WHERE ${employeeConditions.join(' AND ')}` : '';
+    const employeeResult = await pool.query(
+      `
+        SELECT
+          e.id,
+          e.employee_id AS employee_code,
+          e.first_name,
+          e.last_name,
+          e.department,
+          e.status
+        FROM employees e
+        ${employeeWhere}
+        ORDER BY e.last_name, e.first_name, e.employee_id
+      `,
+      employeeValues
+    );
+
+    if (scopedEmployeeId && employeeResult.rows.length === 0) {
+      return res.status(404).json({
+        success: false,
+        message: 'Không tìm thấy nhân viên',
+      });
+    }
+
+    const employeesById = new Map<string, YearSummaryEmployeeRow>();
+    for (const row of employeeResult.rows) {
+      employeesById.set(row.id, {
+        employeeId: row.id,
+        firstName: row.first_name,
+        lastName: row.last_name,
+        employeeCode: row.employee_code,
+        department: row.department ?? null,
+        status: row.status ?? null,
+        workDays: 0,
+        totalQuantity: 0,
+        workAmount: 0,
+        overtimeHours: 0,
+        overtimeQuantity: 0,
+        productTypeCount: 0,
+        paidSlipCount: 0,
+        unpaidSlipCount: 0,
+        paidAmount: 0,
+        paidAllowances: 0,
+        paidAdvance: 0,
+        paidNet: 0,
+        unpaidAmount: 0,
+        unpaidAllowances: 0,
+        unpaidAdvance: 0,
+        unpaidNet: 0,
+        months: emptyEmployeeMonths(),
+        salarySlips: [],
+      });
+    }
+
+    const employeeIds = [...employeesById.keys()];
+    if (employeeIds.length === 0) {
+      const emptyReport: YearSummaryReport = {
+        year: yearNum,
+        periodLabel,
+        dateFrom,
+        dateTo,
+        runningYear,
+        summary: {
+          employeeCount: 0,
+          employeesWithWork: 0,
+          workDays: 0,
+          totalQuantity: 0,
+          workAmount: 0,
+          overtimeHours: 0,
+          overtimeQuantity: 0,
+          paidSlipCount: 0,
+          unpaidSlipCount: 0,
+          paidNet: 0,
+          unpaidNet: 0,
+        },
+        employees: [],
+      };
+      return res.json({ success: true, data: emptyReport });
+    }
+
+    const workResult = await pool.query(
+      `
+        SELECT
+          wr.employee_id,
+          EXTRACT(MONTH FROM wr.work_date)::int AS month,
+          COUNT(DISTINCT wr.work_date)::int AS work_days,
+          COALESCE(SUM(wr.quantity), 0)::float AS total_quantity,
+          COALESCE(SUM(wr.total_amount), 0)::float AS work_amount,
+          COALESCE(SUM(wr.overtime_hours), 0)::float AS overtime_hours,
+          COALESCE(SUM(wr.overtime_quantity), 0)::float AS overtime_quantity
+        FROM work_records wr
+        WHERE wr.work_date >= $1::date
+          AND wr.work_date <= $2::date
+          AND wr.employee_id = ANY($3::uuid[])
+        GROUP BY wr.employee_id, EXTRACT(MONTH FROM wr.work_date)
+      `,
+      [dateFrom, dateTo, employeeIds]
+    );
+
+    const workYearResult = await pool.query(
+      `
+        SELECT
+          wr.employee_id,
+          COUNT(DISTINCT wr.work_date)::int AS work_days,
+          COALESCE(SUM(wr.quantity), 0)::float AS total_quantity,
+          COALESCE(SUM(wr.total_amount), 0)::float AS work_amount,
+          COALESCE(SUM(wr.overtime_hours), 0)::float AS overtime_hours,
+          COALESCE(SUM(wr.overtime_quantity), 0)::float AS overtime_quantity,
+          COUNT(DISTINCT wr.work_item_id)::int AS product_type_count
+        FROM work_records wr
+        WHERE wr.work_date >= $1::date
+          AND wr.work_date <= $2::date
+          AND wr.employee_id = ANY($3::uuid[])
+        GROUP BY wr.employee_id
+      `,
+      [dateFrom, dateTo, employeeIds]
+    );
+
+    for (const row of workYearResult.rows) {
+      const employee = employeesById.get(row.employee_id);
+      if (!employee) continue;
+      employee.workDays = intValue(row.work_days);
+      employee.totalQuantity = money(row.total_quantity);
+      employee.workAmount = money(row.work_amount);
+      employee.overtimeHours = money(row.overtime_hours);
+      employee.overtimeQuantity = money(row.overtime_quantity);
+      employee.productTypeCount = intValue(row.product_type_count);
+    }
+
+    for (const row of workResult.rows) {
+      const employee = employeesById.get(row.employee_id);
+      if (!employee) continue;
+      const monthRow = employee.months[intValue(row.month) - 1];
+      if (!monthRow) continue;
+      monthRow.workDays = intValue(row.work_days);
+      monthRow.totalQuantity = money(row.total_quantity);
+      monthRow.workAmount = money(row.work_amount);
+      monthRow.overtimeHours = money(row.overtime_hours);
+      monthRow.overtimeQuantity = money(row.overtime_quantity);
+    }
+
+    const salaryResult = await pool.query(
+      `
+        SELECT
+          ms.id,
+          ms.employee_id,
+          ms.year,
+          ms.month,
+          ms.date_from,
+          ms.date_to,
+          ms.total_work_days,
+          ms.total_amount,
+          ms.allowances,
+          ms.advance_payment,
+          ms.status,
+          ms.paid_at
+        FROM monthly_salaries ms
+        WHERE ms.employee_id = ANY($3::uuid[])
+          AND (
+            (
+              ms.date_from IS NOT NULL
+              AND ms.date_to IS NOT NULL
+              AND ms.date_from <= $2::date
+              AND ms.date_to >= $1::date
+            )
+            OR (
+              (ms.date_from IS NULL OR ms.date_to IS NULL)
+              AND make_date(ms.year, ms.month, 1) <= $2::date
+              AND (make_date(ms.year, ms.month, 1) + INTERVAL '1 month' - INTERVAL '1 day')::date >= $1::date
+            )
+          )
+        ORDER BY ms.year, ms.month, ms.date_from NULLS LAST, ms.created_at
+      `,
+      [dateFrom, dateTo, employeeIds]
+    );
+
+    for (const row of salaryResult.rows) {
+      const employee = employeesById.get(row.employee_id);
+      if (!employee) continue;
+
+      const totalAmount = money(row.total_amount);
+      const allowances = money(row.allowances);
+      const advancePayment = money(row.advance_payment);
+      const netAmount = totalAmount + allowances - advancePayment;
+      const status = row.status === 'Thanh toán' ? 'Thanh toán' : 'Tạm tính';
+      const slipMonth = row.date_from
+        ? parseInt(String(toDateStr(row.date_from) || '').slice(5, 7), 10) || intValue(row.month)
+        : intValue(row.month);
+
+      const slip: YearSummarySalarySlip = {
+        id: row.id,
+        year: intValue(row.year),
+        month: intValue(row.month),
+        dateFrom: toDateStr(row.date_from),
+        dateTo: toDateStr(row.date_to),
+        totalWorkDays: intValue(row.total_work_days),
+        totalAmount,
+        allowances,
+        advancePayment,
+        netAmount,
+        status,
+        paidAt: row.paid_at ? paidAtToIso(row.paid_at) : null,
+      };
+      employee.salarySlips.push(slip);
+
+      const monthRow = employee.months[slipMonth - 1];
+      if (status === 'Thanh toán') {
+        employee.paidSlipCount += 1;
+        employee.paidAmount += totalAmount;
+        employee.paidAllowances += allowances;
+        employee.paidAdvance += advancePayment;
+        employee.paidNet += netAmount;
+        if (monthRow) monthRow.paidNet += netAmount;
+      } else {
+        employee.unpaidSlipCount += 1;
+        employee.unpaidAmount += totalAmount;
+        employee.unpaidAllowances += allowances;
+        employee.unpaidAdvance += advancePayment;
+        employee.unpaidNet += netAmount;
+        if (monthRow) monthRow.unpaidNet += netAmount;
+      }
+    }
+
+    const employees = [...employeesById.values()].filter((employee) => {
+      if (scopedEmployeeId) return true;
+      const hasActivity =
+        employee.workDays > 0 ||
+        employee.salarySlips.length > 0 ||
+        employee.workAmount > 0;
+      return employee.status !== 'inactive' || hasActivity;
+    });
+
+    const summary = employees.reduce(
+      (acc, employee) => {
+        acc.employeeCount += 1;
+        if (employee.workDays > 0) acc.employeesWithWork += 1;
+        acc.workDays += employee.workDays;
+        acc.totalQuantity += employee.totalQuantity;
+        acc.workAmount += employee.workAmount;
+        acc.overtimeHours += employee.overtimeHours;
+        acc.overtimeQuantity += employee.overtimeQuantity;
+        acc.paidSlipCount += employee.paidSlipCount;
+        acc.unpaidSlipCount += employee.unpaidSlipCount;
+        acc.paidNet += employee.paidNet;
+        acc.unpaidNet += employee.unpaidNet;
+        return acc;
+      },
+      {
+        employeeCount: 0,
+        employeesWithWork: 0,
+        workDays: 0,
+        totalQuantity: 0,
+        workAmount: 0,
+        overtimeHours: 0,
+        overtimeQuantity: 0,
+        paidSlipCount: 0,
+        unpaidSlipCount: 0,
+        paidNet: 0,
+        unpaidNet: 0,
+      }
+    );
+
+    const report: YearSummaryReport = {
+      year: yearNum,
+      periodLabel,
+      dateFrom,
+      dateTo,
+      runningYear,
+      summary,
+      employees,
+    };
+
+    return res.json({
+      success: true,
+      data: report,
+    });
+  } catch (error: any) {
+    console.error('Error generating year summary report:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to generate year summary report',
       error: error.message,
     });
   }
