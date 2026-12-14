@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import pool from '../config/database';
 import userModel from '../models/user.model';
+import yearSummarySettingsModel, { STEEL_WORKSHOP_DEPARTMENT } from '../models/yearSummarySettings.model';
 import { UserRole } from '../types/user.types';
 import {
   WorkReport,
@@ -895,9 +896,96 @@ function intValue(value: unknown): number {
   return parseInt(String(value ?? 0), 10) || 0;
 }
 
+function isSteelWorkshopDepartment(department?: string | null): boolean {
+  return String(department || '').trim() === STEEL_WORKSHOP_DEPARTMENT;
+}
+
+async function getEmployeeDepartment(employeeId: string): Promise<string | null> {
+  const result = await pool.query('SELECT department FROM employees WHERE id = $1', [employeeId]);
+  if (result.rows.length === 0) return null;
+  return result.rows[0].department ?? null;
+}
+
+async function buildYearSummaryAccess(user: { role: string; employeeId?: string | null }) {
+  const settings = await yearSummarySettingsModel.getByDepartment(STEEL_WORKSHOP_DEPARTMENT);
+  const isAdmin = user.role === UserRole.ADMIN;
+  let employeeDepartment: string | null = null;
+  if (!isAdmin && user.employeeId) {
+    employeeDepartment = await getEmployeeDepartment(user.employeeId);
+  }
+  const inSteelWorkshop = isAdmin || isSteelWorkshopDepartment(employeeDepartment);
+  return {
+    department: settings.department,
+    isPublished: settings.isPublished,
+    canView: isAdmin || (settings.isPublished && inSteelWorkshop),
+  };
+}
+
+export const getYearSummarySettings = async (req: Request, res: Response) => {
+  try {
+    const user = req.user?.userId ? await userModel.getUserById(req.user.userId) : null;
+    if (!user) {
+      return res.status(401).json({
+        success: false,
+        message: 'Authentication required',
+      });
+    }
+    if (user.role !== UserRole.ADMIN && user.role !== UserRole.EMPLOYEE) {
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied',
+      });
+    }
+
+    const access = await buildYearSummaryAccess(user);
+    return res.json({
+      success: true,
+      data: access,
+    });
+  } catch (error: any) {
+    console.error('Error fetching year summary settings:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'Không đọc được cấu hình nhìn lại năm',
+      error: error.message,
+    });
+  }
+};
+
+export const updateYearSummarySettings = async (req: Request, res: Response) => {
+  try {
+    if (typeof req.body?.isPublished !== 'boolean') {
+      return res.status(400).json({
+        success: false,
+        message: 'Cờ công khai không hợp lệ',
+      });
+    }
+
+    const settings = await yearSummarySettingsModel.setPublished(
+      STEEL_WORKSHOP_DEPARTMENT,
+      req.body.isPublished
+    );
+    return res.json({
+      success: true,
+      data: {
+        department: settings.department,
+        isPublished: settings.isPublished,
+        canView: true,
+      },
+    });
+  } catch (error: any) {
+    console.error('Error updating year summary settings:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'Không cập nhật được cấu hình nhìn lại năm',
+      error: error.message,
+    });
+  }
+};
+
 export const getYearSummaryReport = async (req: Request, res: Response) => {
   try {
-    const { year, department, employee_id, full_year } = req.query;
+    const { year, employee_id, full_year } = req.query;
     const yearNum = year ? parseInt(year as string, 10) : new Date().getFullYear();
 
     if (!Number.isInteger(yearNum) || yearNum < 2000 || yearNum > 2100) {
@@ -923,6 +1011,15 @@ export const getYearSummaryReport = async (req: Request, res: Response) => {
           message: 'Tài khoản nhân viên chưa gắn hồ sơ nhân viên',
         });
       }
+      const access = await buildYearSummaryAccess(user);
+      if (!access.canView) {
+        return res.status(403).json({
+          success: false,
+          message: access.isPublished
+            ? 'Hành trình năm hiện chỉ dành cho nhân viên xưởng sắt'
+            : 'Hành trình năm chưa được công khai',
+        });
+      }
       scopedEmployeeId = user.employeeId;
     } else if (user.role !== UserRole.ADMIN) {
       return res.status(403).json({
@@ -944,16 +1041,30 @@ export const getYearSummaryReport = async (req: Request, res: Response) => {
     const employeeConditions: string[] = [];
     const employeeValues: unknown[] = [];
     let employeeParam = 1;
+    const rankingDepartment = STEEL_WORKSHOP_DEPARTMENT;
 
     if (scopedEmployeeId) {
-      employeeConditions.push(`e.id = $${employeeParam}`);
-      employeeValues.push(scopedEmployeeId);
-      employeeParam++;
-    } else if (typeof department === 'string' && department.trim()) {
-      employeeConditions.push(`e.department = $${employeeParam}`);
-      employeeValues.push(department.trim());
-      employeeParam++;
+      const scopedEmployee = await pool.query(
+        'SELECT id, department FROM employees WHERE id = $1',
+        [scopedEmployeeId]
+      );
+      if (scopedEmployee.rows.length === 0) {
+        return res.status(404).json({
+          success: false,
+          message: 'Không tìm thấy nhân viên',
+        });
+      }
+      if (!isSteelWorkshopDepartment(scopedEmployee.rows[0].department)) {
+        return res.status(404).json({
+          success: false,
+          message: 'Hành trình năm hiện chỉ áp dụng cho xưởng sắt',
+        });
+      }
     }
+
+    employeeConditions.push(`e.department = $${employeeParam}`);
+    employeeValues.push(rankingDepartment);
+    employeeParam++;
 
     const employeeWhere = employeeConditions.length ? `WHERE ${employeeConditions.join(' AND ')}` : '';
     const employeeResult = await pool.query(
@@ -971,13 +1082,6 @@ export const getYearSummaryReport = async (req: Request, res: Response) => {
       `,
       employeeValues
     );
-
-    if (scopedEmployeeId && employeeResult.rows.length === 0) {
-      return res.status(404).json({
-        success: false,
-        message: 'Không tìm thấy nhân viên',
-      });
-    }
 
     const employeesById = new Map<string, YearSummaryEmployeeRow>();
     for (const row of employeeResult.rows) {
@@ -1006,6 +1110,19 @@ export const getYearSummaryReport = async (req: Request, res: Response) => {
         unpaidNet: 0,
         months: emptyEmployeeMonths(),
         salarySlips: [],
+        monthsWorked: 0,
+        peakMonth: null,
+        peakMonthQuantity: 0,
+        topProductName: null,
+        topProductCode: null,
+        topProductQuantity: 0,
+        ranks: {
+          workshopSize: 0,
+          quantity: null,
+          workDays: null,
+          overtimeQuantity: null,
+          workAmount: null,
+        },
       });
     }
 
@@ -1096,6 +1213,64 @@ export const getYearSummaryReport = async (req: Request, res: Response) => {
       monthRow.overtimeQuantity = money(row.overtime_quantity);
     }
 
+    const topProductResult = await pool.query(
+      `
+        SELECT
+          wr.employee_id,
+          wi.name AS product_name,
+          wi.product_code,
+          COALESCE(SUM(wr.quantity), 0)::float AS total_quantity
+        FROM work_records wr
+        JOIN work_items wi ON wi.id = wr.work_item_id
+        WHERE wr.work_date >= $1::date
+          AND wr.work_date <= $2::date
+          AND wr.employee_id = ANY($3::uuid[])
+        GROUP BY wr.employee_id, wi.id, wi.name, wi.product_code
+      `,
+      [dateFrom, dateTo, employeeIds]
+    );
+
+    for (const row of topProductResult.rows) {
+      const employee = employeesById.get(row.employee_id);
+      if (!employee) continue;
+      const quantity = money(row.total_quantity);
+      if (quantity > employee.topProductQuantity) {
+        employee.topProductQuantity = quantity;
+        employee.topProductName = row.product_name ?? null;
+        employee.topProductCode = row.product_code ?? null;
+      }
+    }
+
+    for (const employee of employeesById.values()) {
+      const workedMonths = employee.months.filter((month) => month.workDays > 0);
+      employee.monthsWorked = workedMonths.length;
+      const peak = [...employee.months].sort((a, b) => b.totalQuantity - a.totalQuantity || b.workDays - a.workDays)[0];
+      if (peak && peak.totalQuantity > 0) {
+        employee.peakMonth = peak.month;
+        employee.peakMonthQuantity = peak.totalQuantity;
+      }
+    }
+
+    const rankedPool = [...employeesById.values()].filter((employee) => employee.workDays > 0);
+    const assignRank = (key: 'totalQuantity' | 'workDays' | 'overtimeQuantity' | 'workAmount', rankKey: keyof YearSummaryEmployeeRow['ranks']) => {
+      const ordered = [...rankedPool].sort((a, b) => {
+        const delta = (b[key] as number) - (a[key] as number);
+        if (delta !== 0) return delta;
+        return a.employeeCode.localeCompare(b.employeeCode, 'vi');
+      });
+      ordered.forEach((employee, index) => {
+        if (rankKey === 'workshopSize') return;
+        employee.ranks[rankKey] = index + 1;
+      });
+    };
+    assignRank('totalQuantity', 'quantity');
+    assignRank('workDays', 'workDays');
+    assignRank('overtimeQuantity', 'overtimeQuantity');
+    assignRank('workAmount', 'workAmount');
+    for (const employee of employeesById.values()) {
+      employee.ranks.workshopSize = rankedPool.length;
+    }
+
     const salaryResult = await pool.query(
       `
         SELECT
@@ -1179,13 +1354,20 @@ export const getYearSummaryReport = async (req: Request, res: Response) => {
     }
 
     const employees = [...employeesById.values()].filter((employee) => {
-      if (scopedEmployeeId) return true;
+      if (scopedEmployeeId) return employee.employeeId === scopedEmployeeId;
       const hasActivity =
         employee.workDays > 0 ||
         employee.salarySlips.length > 0 ||
         employee.workAmount > 0;
       return employee.status !== 'inactive' || hasActivity;
     });
+
+    if (scopedEmployeeId && employees.length === 0) {
+      return res.status(404).json({
+        success: false,
+        message: 'Không tìm thấy nhân viên',
+      });
+    }
 
     const summary = employees.reduce(
       (acc, employee) => {

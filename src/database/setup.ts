@@ -351,6 +351,19 @@ export async function setupDatabase(): Promise<void> {
         console.warn('⚠️ Shipment actor snapshot migration warning:', error.message);
       }
     }
+
+    try {
+      const yearSummarySettingsMigration = fs.readFileSync(
+        path.join(__dirname, 'create_year_summary_settings_table.sql'),
+        'utf-8'
+      );
+      await pool.query(yearSummarySettingsMigration);
+      console.log('✅ Year summary settings migration completed');
+    } catch (error: any) {
+      if (!error.message.includes('already exists') && !error.message.includes('duplicate') && !error.message.includes('column')) {
+        console.warn('⚠️ Year summary settings migration warning:', error.message);
+      }
+    }
     
     console.log('✅ Database setup completed successfully');
   } catch (error) {

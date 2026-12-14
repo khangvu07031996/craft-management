@@ -334,6 +334,14 @@ export interface YearSummarySalarySlip {
   paidAt?: string | null;
 }
 
+export interface YearSummaryStoryRanks {
+  workshopSize: number;
+  quantity: number | null;
+  workDays: number | null;
+  overtimeQuantity: number | null;
+  workAmount: number | null;
+}
+
 export interface YearSummaryEmployeeRow {
   employeeId: string;
   firstName: string;
@@ -359,6 +367,13 @@ export interface YearSummaryEmployeeRow {
   unpaidNet: number;
   months: YearSummaryMonthRow[];
   salarySlips: YearSummarySalarySlip[];
+  monthsWorked: number;
+  peakMonth: number | null;
+  peakMonthQuantity: number;
+  topProductName: string | null;
+  topProductCode: string | null;
+  topProductQuantity: number;
+  ranks: YearSummaryStoryRanks;
 }
 
 export interface YearSummaryReportSummary {
@@ -373,6 +388,12 @@ export interface YearSummaryReportSummary {
   unpaidSlipCount: number;
   paidNet: number;
   unpaidNet: number;
+}
+
+export interface YearSummarySettings {
+  department: string;
+  isPublished: boolean;
+  canView: boolean;
 }
 
 /** GET /work/reports/year-summary — tổng kết năm, mặc định năm hiện tại tính đến hôm nay */
