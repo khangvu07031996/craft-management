@@ -365,6 +365,19 @@ export async function setupDatabase(): Promise<void> {
       }
     }
     
+    try {
+      const mainEmployeeMigration = fs.readFileSync(
+        path.join(__dirname, 'add_main_employee_to_work_items.sql'),
+        'utf-8'
+      );
+      await pool.query(mainEmployeeMigration);
+      console.log('✅ Work item main employee migration completed');
+    } catch (error: any) {
+      if (!error.message.includes('already exists') && !error.message.includes('duplicate') && !error.message.includes('column')) {
+        console.warn('⚠️ Work item main employee migration warning:', error.message);
+      }
+    }
+
     console.log('✅ Database setup completed successfully');
   } catch (error) {
     console.error('❌ Error setting up database:', error);

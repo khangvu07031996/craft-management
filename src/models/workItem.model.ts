@@ -108,6 +108,7 @@ class WorkItemModel {
       estimatedDeliveryDate: row.estimated_delivery_date_str || formatDate(row.estimated_delivery_date),
       weight: row.weight_kg !== null && row.weight_kg !== undefined ? parseFloat(row.weight_kg) : undefined,
       createdSource: row.created_source === 'cua' ? 'cua' : 'admin',
+      mainEmployeeId: row.main_employee_id || undefined,
       fulfillmentType: row.fulfillment_type === 'customer' || row.fulfillment_type === 'internal'
         ? row.fulfillment_type
         : undefined,
@@ -165,7 +166,12 @@ class WorkItemModel {
     return `${yy}${mm}${seq}${size}`;
   }
 
-  private generateName(productCode: string, description?: string, shape?: string): string {
+  private generateName(
+    productCode: string,
+    description?: string,
+    shape?: string,
+    mainWorkerLabel?: string
+  ): string {
     // Smart concatenation - only include non-empty parts
     const nameParts = ['Mã:', productCode];
     if (description && description.trim()) {
@@ -174,7 +180,24 @@ class WorkItemModel {
     if (shape && shape.trim()) {
       nameParts.push(shape);
     }
-    return nameParts.join(' ');
+    const name = nameParts.join(' ');
+    return mainWorkerLabel ? `${name} - ${mainWorkerLabel}` : name;
+  }
+
+  /**
+   * Họ tên đầy đủ của người làm chính để nối vào tên sản phẩm (Họ = first_name, Tên = last_name).
+   * Trả về undefined nếu không có nhân viên.
+   */
+  async getMainWorkerLabel(employeeId?: string | null): Promise<string | undefined> {
+    if (!employeeId) return undefined;
+    const result = await pool.query(
+      'SELECT first_name, last_name FROM employees WHERE id = $1',
+      [employeeId]
+    );
+    if (result.rows.length === 0) return undefined;
+    const lastName = String(result.rows[0].last_name || '').trim();
+    const firstName = String(result.rows[0].first_name || '').trim();
+    return [firstName, lastName].filter(Boolean).join(' ') || undefined;
   }
 
   async getSequencesInMonth(year: number, month: number): Promise<Array<{
@@ -313,6 +336,8 @@ class WorkItemModel {
     const { description, shape, sizes, existingSequence, difficultyLevel, estimatedDeliveryDate, weight } = workItemData;
     const createdSource = workItemData.createdSource === 'cua' ? 'cua' : 'admin';
     const fulfillmentType = workItemData.fulfillmentType;
+    const mainEmployeeId = workItemData.mainEmployeeId || undefined;
+    const mainWorkerLabel = await this.getMainWorkerLabel(mainEmployeeId);
 
     const now = new Date();
     const year = now.getFullYear();
@@ -338,7 +363,8 @@ class WorkItemModel {
         try {
           return await this.insertWorkItemsForSizes(
             year, month, sequence, this.resolveSizeSpecs(workItemData, sizesToCreate),
-            description, shape, difficultyLevel, estimatedDeliveryDate, weight, createdSource, fulfillmentType
+            description, shape, difficultyLevel, estimatedDeliveryDate, weight, createdSource, fulfillmentType,
+            mainEmployeeId, mainWorkerLabel
           );
         } catch (err: any) {
           if (err.code === '23505' && attempt < maxRetries - 1) {
@@ -354,7 +380,8 @@ class WorkItemModel {
     
     return await this.insertWorkItemsForSizes(
       year, month, sequence, this.resolveSizeSpecs(workItemData, sizesToCreate),
-      description, shape, difficultyLevel, estimatedDeliveryDate, weight, createdSource, fulfillmentType
+      description, shape, difficultyLevel, estimatedDeliveryDate, weight, createdSource, fulfillmentType,
+      mainEmployeeId, mainWorkerLabel
     );
   }
 
@@ -369,17 +396,19 @@ class WorkItemModel {
     estimatedDeliveryDate?: string,
     weight?: number,
     createdSource: 'admin' | 'cua' = 'admin',
-    fulfillmentType: 'customer' | 'internal' = 'customer'
+    fulfillmentType: 'customer' | 'internal' = 'customer',
+    mainEmployeeId?: string,
+    mainWorkerLabel?: string
   ): Promise<WorkItemResponse[]> {
     const createdItems: WorkItemResponse[] = [];
     for (const spec of sizeSpecs) {
       const size = spec.size;
       const productCode = this.generateProductCode(year, month, sequence, size);
-      const name = this.generateName(productCode, description, shape);
+      const name = this.generateName(productCode, description, shape, mainWorkerLabel);
       
       const result = await pool.query(
-        `INSERT INTO work_items (name, product_code, size, shape, description, difficulty_level, price_per_weld, total_quantity, welds_per_item, status, estimated_delivery_date, weight_kg, max_overtime_quantity, created_source, fulfillment_type)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'Tạo mới', $10, $11, $12, $13, $14)
+        `INSERT INTO work_items (name, product_code, size, shape, description, difficulty_level, price_per_weld, total_quantity, welds_per_item, status, estimated_delivery_date, weight_kg, max_overtime_quantity, created_source, fulfillment_type, main_employee_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'Tạo mới', $10, $11, $12, $13, $14, $15)
          RETURNING *, TO_CHAR(estimated_delivery_date, 'YYYY-MM-DD') as estimated_delivery_date_str`,
         [
           name, 
@@ -395,7 +424,8 @@ class WorkItemModel {
           weight !== undefined ? weight : null,
           spec.maxOvertimeQuantity !== undefined ? spec.maxOvertimeQuantity : this.defaultMaxOvertimeQuantity(spec.totalQuantity),
           createdSource,
-          fulfillmentType
+          fulfillmentType,
+          mainEmployeeId || null
         ]
       );
 
@@ -486,6 +516,13 @@ class WorkItemModel {
       paramCount++;
     }
 
+    if (workItemData.mainEmployeeId !== undefined) {
+      updates.push(`main_employee_id = $${paramCount}`);
+      values.push(workItemData.mainEmployeeId || null);
+      paramCount++;
+      needsNameRegeneration = true;
+    }
+
     if (workItemData.maxOvertimeQuantity !== undefined) {
       const workRecordModel = (await import('./workRecord.model')).default;
       const overtimeQuantityMade = await workRecordModel.getTotalOvertimeQuantityByWorkItem(id);
@@ -524,7 +561,8 @@ class WorkItemModel {
       const newName = this.generateName(
         workItem.productCode,
         workItem.description,
-        workItem.shape
+        workItem.shape,
+        await this.getMainWorkerLabel(workItem.mainEmployeeId)
       );
       
       await pool.query(

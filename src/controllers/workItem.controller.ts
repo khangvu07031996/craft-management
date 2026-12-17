@@ -254,6 +254,18 @@ export const createWorkItem = async (req: Request, res: Response) => {
       workItemData.shape = undefined;
     }
 
+    if (workItemData.mainEmployeeId) {
+      const label = await workItemModel.getMainWorkerLabel(workItemData.mainEmployeeId);
+      if (!label) {
+        return res.status(400).json({
+          success: false,
+          message: 'Người làm chính không tồn tại',
+        });
+      }
+    } else {
+      workItemData.mainEmployeeId = undefined;
+    }
+
     workItemData.createdSource = 'admin';
     const workItems = await workItemModel.createWorkItem(workItemData);
 
@@ -317,6 +329,16 @@ export const updateWorkItem = async (req: Request, res: Response) => {
         success: false,
         message: 'Phải chọn loại hàng: khách ngoài hoặc nội bộ',
       });
+    }
+
+    if (workItemData.mainEmployeeId) {
+      const label = await workItemModel.getMainWorkerLabel(workItemData.mainEmployeeId);
+      if (!label) {
+        return res.status(400).json({
+          success: false,
+          message: 'Người làm chính không tồn tại',
+        });
+      }
     }
 
     const current = await workItemModel.getWorkItemById(id);
