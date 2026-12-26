@@ -112,6 +112,8 @@ class WorkItemModel {
       fulfillmentType: row.fulfillment_type === 'customer' || row.fulfillment_type === 'internal'
         ? row.fulfillment_type
         : undefined,
+      customerId: row.customer_id || undefined,
+      customerName: row.customer_name || undefined,
       maxOvertimeQuantity:
         row.max_overtime_quantity !== null && row.max_overtime_quantity !== undefined
           ? parseInt(row.max_overtime_quantity, 10)
@@ -207,12 +209,13 @@ class WorkItemModel {
     description?: string;
     shape?: string;
     fulfillmentType?: 'customer' | 'internal';
+    customerId?: string;
   }>> {
     const prefix = `${year.toString().slice(-2)}${month.toString().padStart(2, '0')}`;
     const pattern = `${prefix}%`;
     
     const query = `
-      SELECT product_code, size, description, shape, fulfillment_type
+      SELECT product_code, size, description, shape, fulfillment_type, customer_id
       FROM work_items
       WHERE product_code LIKE $1 AND product_code IS NOT NULL
       ORDER BY product_code DESC
@@ -227,6 +230,7 @@ class WorkItemModel {
       descriptions: Set<string>;
       shapes: Set<string>;
       fulfillmentTypes: Set<'customer' | 'internal'>;
+      customerIds: Set<string>;
     }>();
     
     result.rows.forEach(row => {
@@ -242,6 +246,7 @@ class WorkItemModel {
           descriptions: new Set(), 
           shapes: new Set(),
           fulfillmentTypes: new Set(),
+          customerIds: new Set(),
         });
       }
       
@@ -253,6 +258,7 @@ class WorkItemModel {
       if (row.fulfillment_type === 'customer' || row.fulfillment_type === 'internal') {
         data.fulfillmentTypes.add(row.fulfillment_type);
       }
+      if (row.customer_id) data.customerIds.add(row.customer_id);
     });
     
     return Array.from(sequenceMap.entries())
@@ -263,20 +269,29 @@ class WorkItemModel {
         description: Array.from(data.descriptions)[0], // First item's description
         shape: Array.from(data.shapes)[0], // First item's shape
         fulfillmentType: data.fulfillmentTypes.size === 1 ? Array.from(data.fulfillmentTypes)[0] : undefined,
+        customerId: data.customerIds.size === 1 ? Array.from(data.customerIds)[0] : undefined,
       }))
       .sort((a, b) => b.sequence - a.sequence); // Sort DESC (newest first)
   }
 
+  private workItemSelect = `
+    SELECT work_items.*,
+           TO_CHAR(work_items.estimated_delivery_date, 'YYYY-MM-DD') as estimated_delivery_date_str,
+           steel_customers.name as customer_name
+    FROM work_items
+    LEFT JOIN steel_customers ON steel_customers.id = work_items.customer_id
+  `;
+
   async getAllWorkItems(difficultyLevel?: string): Promise<WorkItemResponse[]> {
-    let query = 'SELECT *, TO_CHAR(estimated_delivery_date, \'YYYY-MM-DD\') as estimated_delivery_date_str FROM work_items';
+    let query = this.workItemSelect;
     const values: any[] = [];
 
     if (difficultyLevel) {
-      query += ' WHERE difficulty_level = $1';
+      query += ' WHERE work_items.difficulty_level = $1';
       values.push(difficultyLevel);
     }
 
-    query += ' ORDER BY created_at DESC';
+    query += ' ORDER BY work_items.created_at DESC';
 
     const result = await pool.query(query, values);
     const workItems = result.rows.map((row) => this.mapToWorkItemResponse(row));
@@ -285,7 +300,7 @@ class WorkItemModel {
   }
 
   async getWorkItemById(id: string): Promise<WorkItemResponse | null> {
-    const result = await pool.query('SELECT *, TO_CHAR(estimated_delivery_date, \'YYYY-MM-DD\') as estimated_delivery_date_str FROM work_items WHERE id = $1', [id]);
+    const result = await pool.query(`${this.workItemSelect} WHERE work_items.id = $1`, [id]);
     
     if (result.rows.length === 0) {
       return null;
@@ -297,9 +312,8 @@ class WorkItemModel {
 
   async getWorkItemByProductCode(productCode: string): Promise<WorkItemResponse | null> {
     const result = await pool.query(
-      `SELECT *, TO_CHAR(estimated_delivery_date, 'YYYY-MM-DD') as estimated_delivery_date_str
-       FROM work_items
-       WHERE UPPER(product_code) = UPPER($1)
+      `${this.workItemSelect}
+       WHERE UPPER(work_items.product_code) = UPPER($1)
        LIMIT 1`,
       [productCode.trim()]
     );
@@ -336,6 +350,7 @@ class WorkItemModel {
     const { description, shape, sizes, existingSequence, difficultyLevel, estimatedDeliveryDate, weight } = workItemData;
     const createdSource = workItemData.createdSource === 'cua' ? 'cua' : 'admin';
     const fulfillmentType = workItemData.fulfillmentType;
+    const customerId = fulfillmentType === 'customer' ? workItemData.customerId || undefined : undefined;
     const mainEmployeeId = workItemData.mainEmployeeId || undefined;
     const mainWorkerLabel = await this.getMainWorkerLabel(mainEmployeeId);
 
@@ -364,7 +379,7 @@ class WorkItemModel {
           return await this.insertWorkItemsForSizes(
             year, month, sequence, this.resolveSizeSpecs(workItemData, sizesToCreate),
             description, shape, difficultyLevel, estimatedDeliveryDate, weight, createdSource, fulfillmentType,
-            mainEmployeeId, mainWorkerLabel
+            mainEmployeeId, mainWorkerLabel, customerId
           );
         } catch (err: any) {
           if (err.code === '23505' && attempt < maxRetries - 1) {
@@ -381,7 +396,7 @@ class WorkItemModel {
     return await this.insertWorkItemsForSizes(
       year, month, sequence, this.resolveSizeSpecs(workItemData, sizesToCreate),
       description, shape, difficultyLevel, estimatedDeliveryDate, weight, createdSource, fulfillmentType,
-      mainEmployeeId, mainWorkerLabel
+      mainEmployeeId, mainWorkerLabel, customerId
     );
   }
 
@@ -398,7 +413,8 @@ class WorkItemModel {
     createdSource: 'admin' | 'cua' = 'admin',
     fulfillmentType: 'customer' | 'internal' = 'customer',
     mainEmployeeId?: string,
-    mainWorkerLabel?: string
+    mainWorkerLabel?: string,
+    customerId?: string
   ): Promise<WorkItemResponse[]> {
     const createdItems: WorkItemResponse[] = [];
     for (const spec of sizeSpecs) {
@@ -407,8 +423,8 @@ class WorkItemModel {
       const name = this.generateName(productCode, description, shape, mainWorkerLabel);
       
       const result = await pool.query(
-        `INSERT INTO work_items (name, product_code, size, shape, description, difficulty_level, price_per_weld, total_quantity, welds_per_item, status, estimated_delivery_date, weight_kg, max_overtime_quantity, created_source, fulfillment_type, main_employee_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'Tạo mới', $10, $11, $12, $13, $14, $15)
+        `INSERT INTO work_items (name, product_code, size, shape, description, difficulty_level, price_per_weld, total_quantity, welds_per_item, status, estimated_delivery_date, weight_kg, max_overtime_quantity, created_source, fulfillment_type, main_employee_id, customer_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'Tạo mới', $10, $11, $12, $13, $14, $15, $16)
          RETURNING *, TO_CHAR(estimated_delivery_date, 'YYYY-MM-DD') as estimated_delivery_date_str`,
         [
           name, 
@@ -425,17 +441,13 @@ class WorkItemModel {
           spec.maxOvertimeQuantity !== undefined ? spec.maxOvertimeQuantity : this.defaultMaxOvertimeQuantity(spec.totalQuantity),
           createdSource,
           fulfillmentType,
-          mainEmployeeId || null
+          mainEmployeeId || null,
+          customerId || null
         ]
       );
 
-      const workItem = this.mapToWorkItemResponse(result.rows[0]);
-      createdItems.push({
-        ...workItem,
-        quantityMade: 0,
-        overtimeQuantityMade: 0,
-        remainingOvertimeQuantity: workItem.maxOvertimeQuantity,
-      });
+      const workItem = await this.getWorkItemById(result.rows[0].id);
+      if (workItem) createdItems.push(workItem);
       
       // DO NOT increment sequence - all sizes share same STT
     }
@@ -513,6 +525,16 @@ class WorkItemModel {
     if (workItemData.fulfillmentType !== undefined) {
       updates.push(`fulfillment_type = $${paramCount}`);
       values.push(workItemData.fulfillmentType);
+      paramCount++;
+    }
+
+    if (workItemData.fulfillmentType === 'internal') {
+      updates.push(`customer_id = $${paramCount}`);
+      values.push(null);
+      paramCount++;
+    } else if (workItemData.customerId !== undefined) {
+      updates.push(`customer_id = $${paramCount}`);
+      values.push(workItemData.customerId || null);
       paramCount++;
     }
 
@@ -595,7 +617,7 @@ class WorkItemModel {
         }
       }
       
-      return this.attachQuantityStats(workItem);
+      return (await this.getWorkItemById(id)) || this.attachQuantityStats(workItem);
     } catch (error) {
       console.error(`Error fetching quantity made for work item ${id}:`, error);
       return { ...workItem, quantityMade: 0, overtimeQuantityMade: 0, remainingOvertimeQuantity: workItem.maxOvertimeQuantity || 0 };

@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import workItemModel from '../models/workItem.model';
+import steelCustomerModel from '../models/steelCustomer.model';
 import shipmentModel from '../models/shipment.model';
 import { CreateWorkItemDto, UpdateWorkItemDto } from '../types/work.types';
 import { deleteMediaForWorkItem } from './media.controller';
@@ -266,6 +267,20 @@ export const createWorkItem = async (req: Request, res: Response) => {
       workItemData.mainEmployeeId = undefined;
     }
 
+    if (workItemData.fulfillmentType !== 'customer') {
+      workItemData.customerId = undefined;
+    } else if (workItemData.customerId) {
+      const customer = await steelCustomerModel.getById(workItemData.customerId);
+      if (!customer || !customer.isActive) {
+        return res.status(400).json({
+          success: false,
+          message: 'Khách không tồn tại hoặc đã ngưng dùng',
+        });
+      }
+    } else {
+      workItemData.customerId = undefined;
+    }
+
     workItemData.createdSource = 'admin';
     const workItems = await workItemModel.createWorkItem(workItemData);
 
@@ -347,6 +362,17 @@ export const updateWorkItem = async (req: Request, res: Response) => {
         success: false,
         message: 'Work item not found',
       });
+    }
+
+    if (workItemData.fulfillmentType === 'customer' && workItemData.customerId) {
+      const customer = await steelCustomerModel.getById(workItemData.customerId);
+      const keepingCurrent = current.customerId === workItemData.customerId;
+      if (!customer || (!customer.isActive && !keepingCurrent)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Khách không tồn tại hoặc đã ngưng dùng',
+        });
+      }
     }
 
     if (current.fulfillmentType && current.fulfillmentType !== workItemData.fulfillmentType) {

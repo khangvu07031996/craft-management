@@ -56,6 +56,9 @@ export interface ShipmentStockRow {
   size?: string;
   status: string;
   fulfillmentType?: 'customer' | 'internal';
+  customerId?: string;
+  customerName?: string;
+  customerPhone?: string;
   totalQuantity: number;
   quantityMade: number;
   quantityShipped: number;
@@ -164,10 +167,14 @@ class ShipmentModel {
         wi.size,
         wi.status,
         wi.fulfillment_type,
+        wi.customer_id,
+        sc.name AS customer_name,
+        sc.phone AS customer_phone,
         wi.total_quantity,
         COALESCE(made.quantity_made, 0) AS quantity_made,
         COALESCE(shipped.quantity_shipped, 0) AS quantity_shipped
       FROM work_items wi
+      LEFT JOIN steel_customers sc ON sc.id = wi.customer_id
       LEFT JOIN (
         SELECT work_item_id, COALESCE(SUM(quantity + COALESCE(overtime_quantity, 0)), 0) AS quantity_made
         FROM work_records
@@ -198,6 +205,9 @@ class ShipmentModel {
         fulfillmentType: row.fulfillment_type === 'customer' || row.fulfillment_type === 'internal'
           ? row.fulfillment_type
           : undefined,
+        customerId: row.customer_id || undefined,
+        customerName: row.customer_name || undefined,
+        customerPhone: row.customer_phone || undefined,
         totalQuantity: toNumber(row.total_quantity),
         quantityMade,
         quantityShipped,
@@ -418,9 +428,13 @@ class ShipmentModel {
             wi.name,
             wi.product_code,
             wi.fulfillment_type,
+            wi.customer_id,
+            sc.name AS customer_name,
+            sc.phone AS customer_phone,
             COALESCE(made.quantity_made, 0) AS quantity_made,
             COALESCE(shipped.quantity_shipped, 0) AS quantity_shipped
           FROM work_items wi
+          LEFT JOIN steel_customers sc ON sc.id = wi.customer_id
           LEFT JOIN (
             SELECT work_item_id, COALESCE(SUM(quantity + COALESCE(overtime_quantity, 0)), 0) AS quantity_made
             FROM work_records
@@ -482,6 +496,12 @@ class ShipmentModel {
             `Số lượng xuất của ${itemLabel(row.name, row.product_code)} đang vượt quá số còn lại (${remaining} SP)`
           );
         }
+      }
+
+      if (input.destinationType === 'customer') {
+        const resolved = this.customerRecipientFrom(stock.rows, recipientName, recipientPhone);
+        recipientName = resolved.name;
+        recipientPhone = resolved.phone;
       }
 
       const actor = await client.query(
@@ -673,9 +693,13 @@ class ShipmentModel {
             wi.name,
             wi.product_code,
             wi.fulfillment_type,
+            wi.customer_id,
+            sc.name AS customer_name,
+            sc.phone AS customer_phone,
             COALESCE(made.quantity_made, 0) AS quantity_made,
             COALESCE(shipped.quantity_shipped, 0) AS quantity_shipped
           FROM work_items wi
+          LEFT JOIN steel_customers sc ON sc.id = wi.customer_id
           LEFT JOIN (
             SELECT work_item_id, COALESCE(SUM(quantity + COALESCE(overtime_quantity, 0)), 0) AS quantity_made
             FROM work_records
@@ -736,9 +760,13 @@ class ShipmentModel {
       let recipientName = shipment.recipient_name;
       let recipientPhone = shipment.recipient_phone;
       if (shipment.destination_type === 'customer') {
-        recipientName = (input.recipientName || '').trim().replace(/\s+/g, ' ');
-        if (!recipientName) throw new ShipmentError('Nhập tên khách hàng');
-        recipientPhone = input.recipientPhone || null;
+        const resolved = this.customerRecipientFrom(
+          stock.rows.filter((row) => input.items.some((item) => item.workItemId === row.id)),
+          (input.recipientName || '').trim().replace(/\s+/g, ' '),
+          input.recipientPhone || undefined
+        );
+        recipientName = resolved.name;
+        recipientPhone = resolved.phone || null;
       }
 
       await client.query(
@@ -875,6 +903,26 @@ class ShipmentModel {
         `Số lượng đã làm không được nhỏ hơn số đã xuất (${shipped} SP)`
       );
     }
+  }
+
+  private customerRecipientFrom(
+    rows: Array<{ customer_id?: string | null; customer_name?: string | null; customer_phone?: string | null }>,
+    fallbackName?: string,
+    fallbackPhone?: string
+  ): { name: string; phone?: string } {
+    const customerIds = Array.from(new Set(rows.map((row) => row.customer_id).filter(Boolean)));
+    if (customerIds.length > 1) {
+      throw new ShipmentError('Các mã trong phiếu phải cùng một khách');
+    }
+    if (customerIds.length === 1) {
+      const row = rows.find((item) => item.customer_id === customerIds[0]);
+      const name = (row?.customer_name || '').trim();
+      if (!name) throw new ShipmentError('Khách của sản phẩm không còn trong danh sách');
+      return { name, phone: row?.customer_phone || undefined };
+    }
+    const name = (fallbackName || '').trim().replace(/\s+/g, ' ');
+    if (!name) throw new ShipmentError('Sản phẩm chưa chọn khách. Chọn khách trên sản phẩm trước khi xuất.');
+    return { name, phone: fallbackPhone || undefined };
   }
 
   private async dealerBalancesFor(client: { query: typeof pool.query }, dealerKey: string) {

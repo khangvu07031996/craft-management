@@ -378,6 +378,19 @@ export async function setupDatabase(): Promise<void> {
       }
     }
 
+    try {
+      const steelCustomerMigration = fs.readFileSync(
+        path.join(__dirname, 'create_steel_customers_table.sql'),
+        'utf-8'
+      );
+      await pool.query(steelCustomerMigration);
+      console.log('✅ Steel customers table migration completed');
+    } catch (error: any) {
+      if (!error.message.includes('already exists') && !error.message.includes('duplicate') && !error.message.includes('column')) {
+        console.warn('⚠️ Steel customers migration warning:', error.message);
+      }
+    }
+
     console.log('✅ Database setup completed successfully');
   } catch (error) {
     console.error('❌ Error setting up database:', error);

@@ -8,6 +8,7 @@ import mediaRoutes from './media.routes';
 import materialRoutes from './material.routes';
 import shipmentRoutes from './shipment.routes';
 import dealerRoutes from './dealer.routes';
+import steelCustomerRoutes from './steelCustomer.routes';
 
 const router = Router();
 
@@ -21,6 +22,7 @@ router.use('/media', mediaRoutes);
 router.use('/materials', materialRoutes);
 router.use('/shipments', shipmentRoutes);
 router.use('/dealers', dealerRoutes);
+router.use('/steel-customers', steelCustomerRoutes);
 
 // Health check endpoint
 router.get('/health', (_req, res) => {
